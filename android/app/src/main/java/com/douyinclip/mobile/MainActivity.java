@@ -1,0 +1,370 @@
+package com.douyinclip.mobile;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.util.LruCache;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.widget.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Native touch UI. Network and media work run outside the main thread. */
+public final class MainActivity extends Activity {
+    private static final int PICK_VIDEO = 11, PICK_FOLDER = 12;
+    private static final String[] THEMES = {"入夜", "山间一盏", "今天很轻", "小纸条", "格序", "不按常理", "植觉", "支线", "之间", "轨道"};
+    private static final String[] STYLES = {"极光暗色", "水墨纸色", "轻盈玻璃", "纸张便签", "瑞士排版", "新粗野", "自然植物", "复古像素", "建筑极简", "银色未来"};
+    private static final String[][] COLORS = {
+        {"#0C1417", "#182428", "#F2F6F4", "#A6B6B0", "#A9E6CB", "#12241C"},
+        {"#F3F0E7", "#FFFCF5", "#252A25", "#656C62", "#9A4137", "#FFFFFF"},
+        {"#DFECED", "#F1F8F7", "#112F3B", "#526E76", "#386D79", "#FFFFFF"},
+        {"#F4F0DE", "#FFFDF2", "#353A2D", "#737763", "#626E43", "#FFFFFF"},
+        {"#F2F2ED", "#FFFFFF", "#16222E", "#56616A", "#255FC8", "#FFFFFF"},
+        {"#F3F33D", "#FFFFDD", "#171914", "#454A39", "#1C2118", "#FFFF55"},
+        {"#F2F0DF", "#FCFAED", "#293D2D", "#66785F", "#46654B", "#FFFFFF"},
+        {"#EEE8F4", "#FCF7FF", "#352640", "#71617F", "#765E9E", "#FFFFFF"},
+        {"#EBE8E0", "#F8F6EF", "#373D35", "#71786D", "#626A56", "#FFFFFF"},
+        {"#E2E6E9", "#F8FAFB", "#202D38", "#617282", "#405D77", "#FFFFFF"}
+    };
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService mediaWork = Executors.newFixedThreadPool(2);
+    private final LruCache<String, Bitmap> thumbnails = new LruCache<String, Bitmap>(16 * 1024) {
+        @Override protected int sizeOf(String key, Bitmap value) { return value.getAllocationByteCount() / 1024; }
+    };
+    private LibraryStore library;
+    private List<LibraryStore.Item> items = new ArrayList<>();
+    private LinearLayout shell, page, nav;
+    private FrameLayout body;
+    private EditText shareInput, searchInput;
+    private LinearLayout cards;
+    private TextView countLabel, statusLabel, taskTitle;
+    private ProgressBar downloadProgress;
+    private Button startButton, cancelButton;
+    private int tab, themeIndex, generation;
+    private boolean destroyed, receiverRegistered;
+    private String shareText = "", query = "";
+    private int bg, surface, text, muted, accent, accentText;
+    private final Runnable filter = this::renderCards;
+    private final BroadcastReceiver receiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            updateDownload();
+            if (!DownloadService.current().busy) refreshLibrary();
+        }
+    };
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        library = new LibraryStore(this);
+        themeIndex = Math.max(0, Math.min(THEMES.length - 1, getPreferences(MODE_PRIVATE).getInt("theme", 0)));
+        if (state != null) { tab = state.getInt("tab"); query = state.getString("query", ""); shareText = state.getString("share", ""); }
+        if (state == null) receiveIntent(getIntent());
+        buildShell();
+        refreshLibrary();
+    }
+
+    private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+    private LinearLayout.LayoutParams lp(int w, int h) { return new LinearLayout.LayoutParams(w, h); }
+    private TextView label(String value, float size, int color, boolean bold) {
+        TextView view = new TextView(this); view.setText(value); view.setTextSize(size); view.setTextColor(color);
+        if (bold) view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        return view;
+    }
+    private GradientDrawable shape(int color, int radius) {
+        GradientDrawable drawable = new GradientDrawable(); drawable.setColor(color); drawable.setCornerRadius(dp(radius)); return drawable;
+    }
+    private Button button(String value, boolean primary) {
+        Button button = new Button(this); button.setText(value); button.setAllCaps(false); button.setTextSize(14);
+        button.setTextColor(primary ? accentText : text); button.setBackground(shape(primary ? accent : surface, 14));
+        button.setMinimumHeight(dp(48)); button.setMinHeight(dp(48)); button.setPadding(dp(16), dp(8), dp(16), dp(8));
+        return button;
+    }
+    private void toast(String value) { Toast.makeText(this, value, Toast.LENGTH_LONG).show(); }
+
+    private void buildShell() {
+        String[] colors = COLORS[themeIndex];
+        bg = Color.parseColor(colors[0]); surface = Color.parseColor(colors[1]); text = Color.parseColor(colors[2]);
+        muted = Color.parseColor(colors[3]); accent = Color.parseColor(colors[4]); accentText = Color.parseColor(colors[5]);
+        getWindow().setStatusBarColor(bg); getWindow().setNavigationBarColor(surface);
+        if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
+        else getWindow().getDecorView().setSystemUiVisibility(themeIndex == 0 ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        shell = new LinearLayout(this); shell.setOrientation(LinearLayout.VERTICAL); shell.setBackgroundColor(bg);
+        shell.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            } else view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        LinearLayout header = new LinearLayout(this); header.setGravity(Gravity.CENTER_VERTICAL); header.setPadding(dp(22), dp(14), dp(18), dp(10));
+        TextView brand = label("DouyinClip", 23, text, true); header.addView(brand, new LinearLayout.LayoutParams(0, dp(48), 1)); brand.setGravity(Gravity.CENTER_VERTICAL);
+        Button theme = button("主题", false); theme.setTag("action_theme"); theme.setOnClickListener(view -> chooseTheme()); header.addView(theme, lp(dp(68), dp(44)));
+        shell.addView(header);
+        body = new FrameLayout(this); shell.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+        nav = new LinearLayout(this); nav.setPadding(dp(8), dp(7), dp(8), dp(8)); nav.setBackgroundColor(surface);
+        String[] titles = {"视频库", "收藏", "下载", "设置"};
+        for (int i = 0; i < titles.length; i++) {
+            final int index = i;
+            TextView item = label(titles[i], 14, i == tab ? accent : muted, i == tab); item.setGravity(Gravity.CENTER); item.setTag("nav_" + i);
+            item.setBackground(shape(i == tab ? bg : surface, 12)); item.setOnClickListener(view -> switchTab(index));
+            nav.addView(item, new LinearLayout.LayoutParams(0, dp(49), 1));
+        }
+        shell.addView(nav); setContentView(shell); showPage();
+        shell.post(() -> {
+            if (destroyed || Build.VERSION.SDK_INT < 30) return;
+            WindowInsetsController controller = getWindow().getInsetsController();
+            int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (controller != null) controller.setSystemBarsAppearance(themeIndex == 0 ? 0 : mask, mask);
+            shell.requestApplyInsets();
+        });
+    }
+
+    private void switchTab(int next) {
+        if (tab == 2 && shareInput != null) shareText = shareInput.getText().toString();
+        tab = next;
+        for (int i = 0; i < nav.getChildCount(); i++) {
+            TextView item = (TextView)nav.getChildAt(i); item.setTextColor(i == tab ? accent : muted); item.setBackground(shape(i == tab ? bg : surface, 12));
+        }
+        showPage();
+    }
+    private void showPage() {
+        generation++; body.removeAllViews(); shareInput = null; cards = null;
+        ScrollView scroll = new ScrollView(this); scroll.setFillViewport(true);
+        page = new LinearLayout(this); page.setOrientation(LinearLayout.VERTICAL); page.setPadding(dp(22), dp(10), dp(22), dp(22));
+        scroll.addView(page, new ScrollView.LayoutParams(-1, -2)); body.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        if (tab == 0 || tab == 1) buildLibrary(); else if (tab == 2) buildDownload(); else buildSettings();
+    }
+    private void heading(String title, String subtitle) {
+        page.addView(label(title, 28, text, true));
+        TextView sub = label(subtitle, 13, muted, false); sub.setPadding(0, dp(8), 0, dp(20)); page.addView(sub);
+    }
+    private void gap(int height) { page.addView(new View(this), lp(1, dp(height))); }
+
+    private void buildLibrary() {
+        heading(tab == 1 ? "我的收藏" : "我的视频", tab == 1 ? "喜欢的片段，随时再看。" : "留住喜欢的每一刻。");
+        LinearLayout actions = new LinearLayout(this);
+        Button add = button("＋ 导入视频", false); add.setTag("action_import"); add.setOnClickListener(view -> importChoice());
+        Button download = button("下载视频", true); download.setOnClickListener(view -> switchTab(2));
+        LinearLayout.LayoutParams first = new LinearLayout.LayoutParams(0, dp(48), 1); first.setMarginEnd(dp(10));
+        actions.addView(add, first); actions.addView(download, new LinearLayout.LayoutParams(0, dp(48), 1)); page.addView(actions); gap(16);
+        searchInput = new EditText(this); searchInput.setSingleLine(true); searchInput.setTextColor(text); searchInput.setHintTextColor(muted);
+        searchInput.setTextSize(14); searchInput.setPadding(dp(14), 0, dp(12), 0); searchInput.setBackground(shape(surface, 14));
+        searchInput.setHint("搜索标题、作者"); searchInput.setText(query); searchInput.setTag("input_search"); page.addView(searchInput, lp(-1, dp(48)));
+        searchInput.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int st, int c, int after) { }
+            public void onTextChanged(CharSequence s, int st, int before, int count) { query = s.toString(); handler.removeCallbacks(filter); handler.postDelayed(filter, 140); }
+            public void afterTextChanged(Editable value) { }
+        });
+        countLabel = label("", 12, muted, false); countLabel.setPadding(0, dp(15), 0, dp(12)); page.addView(countLabel);
+        cards = new LinearLayout(this); cards.setOrientation(LinearLayout.VERTICAL); page.addView(cards); renderCards();
+    }
+
+    private void renderCards() {
+        if (cards == null || destroyed || tab > 1) return;
+        cards.removeAllViews();
+        List<LibraryStore.Item> shown = new ArrayList<>();
+        String wanted = query.trim().toLowerCase(Locale.ROOT);
+        for (LibraryStore.Item item : items) if ((tab != 1 || item.favorite) && (wanted.isEmpty() || (item.title + " " + item.author).toLowerCase(Locale.ROOT).contains(wanted))) shown.add(item);
+        countLabel.setText(shown.size() + " 个视频 · 仅显示已导入和下载的内容");
+        if (shown.isEmpty()) {
+            LinearLayout empty = new LinearLayout(this); empty.setOrientation(LinearLayout.VERTICAL); empty.setGravity(Gravity.CENTER); empty.setPadding(dp(14), dp(48), dp(14), dp(48));
+            TextView icon = label("▷", 46, accent, false); icon.setGravity(Gravity.CENTER); icon.setBackground(shape(surface, 24)); empty.addView(icon, lp(dp(88), dp(88)));
+            TextView title = label(wanted.isEmpty() ? tab == 1 ? "还没有收藏" : "还没有视频" : "没有找到匹配的视频", 20, text, true);
+            title.setGravity(Gravity.CENTER); title.setPadding(0, dp(22), 0, dp(9)); empty.addView(title);
+            TextView hint = label(tab == 1 ? "点亮视频卡片的星标，就能在这里找到。" : "导入手机里的视频，或粘贴抖音分享链接。", 13, muted, false); hint.setGravity(Gravity.CENTER); empty.addView(hint); cards.addView(empty); return;
+        }
+        int columns = getResources().getConfiguration().screenWidthDp >= 600 ? 3 : 2;
+        LinearLayout row = null;
+        for (int i = 0; i < Math.min(shown.size(), 120); i++) {
+            if (i % columns == 0) { row = new LinearLayout(this); cards.addView(row, lp(-1, -2)); }
+            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i % columns != columns - 1) cardParams.setMarginEnd(dp(12)); cardParams.bottomMargin = dp(20);
+            row.addView(card(shown.get(i)), cardParams);
+        }
+        if (row != null) for (int i = shown.size() % columns; i > 0 && i < columns; i++) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        if (shown.size() > 120) cards.addView(label("当前显示前 120 个视频，可搜索查找更多内容。", 12, muted, false));
+    }
+
+    private View card(LibraryStore.Item item) {
+        LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+        FrameLayout cover = new FrameLayout(this); cover.setBackground(shape(surface, 17)); cover.setClipToOutline(true);
+        int width = Math.max(120, (getResources().getConfiguration().screenWidthDp - 56) / (getResources().getConfiguration().screenWidthDp >= 600 ? 3 : 2));
+        card.addView(cover, lp(-1, dp(width * 1.28f)));
+        ImageView image = new ImageView(this); image.setScaleType(ImageView.ScaleType.CENTER_CROP); cover.addView(image, new FrameLayout.LayoutParams(-1, -1));
+        TextView placeholder = label("▷", 32, muted, false); placeholder.setGravity(Gravity.CENTER); cover.addView(placeholder, new FrameLayout.LayoutParams(-1, -1));
+        String key = item.uri;
+        Bitmap cached = thumbnails.get(key);
+        if (cached != null) { image.setImageBitmap(cached); placeholder.setVisibility(View.GONE); }
+        else mediaWork.execute(() -> {
+            Bitmap bitmap = library.thumbnail(item, 288, 384);
+            if (bitmap != null) thumbnails.put(key, bitmap);
+            handler.post(() -> { if (!destroyed && image.isAttachedToWindow() && bitmap != null) { image.setImageBitmap(bitmap); placeholder.setVisibility(View.GONE); } });
+        });
+        if (item.durationMs > 0) {
+            TextView duration = label(LibraryStore.time(item.durationMs), 11, Color.WHITE, false); duration.setPadding(dp(6), dp(3), dp(6), dp(3)); duration.setBackground(shape(0xB3000000, 6));
+            FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END); corner.setMargins(dp(8), dp(8), dp(8), dp(8)); cover.addView(duration, corner);
+        }
+        cover.setContentDescription("播放 " + item.title); cover.setOnClickListener(view -> openItem(item)); cover.setOnLongClickListener(view -> { itemMenu(item); return true; });
+        TextView title = label(item.title.split("#", 2)[0].replaceAll("_\\d{15,22}$", ""), 14, text, true); title.setMaxLines(2); title.setMinLines(2); title.setEllipsize(android.text.TextUtils.TruncateAt.END); title.setPadding(0, dp(9), 0, 0); card.addView(title);
+        LinearLayout line = new LinearLayout(this); line.setGravity(Gravity.CENTER_VERTICAL);
+        TextView author = label(item.author.isEmpty() ? "本地视频" : item.author, 11, muted, false); author.setSingleLine(true); author.setEllipsize(android.text.TextUtils.TruncateAt.END); line.addView(author, new LinearLayout.LayoutParams(0, dp(44), 1)); author.setGravity(Gravity.CENTER_VERTICAL);
+        TextView star = label(item.favorite ? "★" : "☆", 24, item.favorite ? accent : muted, false); star.setGravity(Gravity.CENTER); star.setContentDescription(item.favorite ? "取消收藏" : "收藏视频");
+        star.setOnClickListener(view -> mediaWork.execute(() -> { try { library.favorite(item.uri, !item.favorite); refreshLibrary(); } catch (Exception error) { handler.post(() -> toast("收藏未能保存，请重试。")); } }));
+        line.addView(star, lp(dp(44), dp(44))); card.addView(line); return card;
+    }
+
+    public void openItem(LibraryStore.Item item) {
+        startActivity(new Intent(this, PlayerActivity.class).putExtra("video_uri", item.uri).putExtra("video_title", item.title));
+    }
+    private void itemMenu(LibraryStore.Item item) {
+        new AlertDialog.Builder(this).setTitle(item.title).setItems(new String[]{"在应用内播放", item.favorite ? "取消收藏" : "收藏视频", "分享视频", "移出视频库"}, (dialog, index) -> {
+            if (index == 0) openItem(item);
+            else if (index == 1) mediaWork.execute(() -> { try { library.favorite(item.uri, !item.favorite); refreshLibrary(); } catch (Exception ignored) { } });
+            else if (index == 2) {
+                Intent share = new Intent(Intent.ACTION_SEND).setType("video/*").putExtra(Intent.EXTRA_STREAM, Uri.parse(item.uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try { startActivity(Intent.createChooser(share, "分享视频")); } catch (Exception error) { toast("暂时无法分享，请重新导入视频。"); }
+            } else new AlertDialog.Builder(this).setMessage("从本应用列表移除，手机上的视频文件会保留。").setNegativeButton("取消", null).setPositiveButton("移出", (d, w) -> mediaWork.execute(() -> { try { library.removeFromLibrary(item.uri); refreshLibrary(); } catch (Exception ignored) { } })).show();
+        }).show();
+    }
+
+    private void importChoice() {
+        new AlertDialog.Builder(this).setTitle("导入本地视频").setItems(new String[]{"选择视频文件（可多选）", "选择视频目录"}, (dialog, index) -> {
+            if (index == 0) startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), PICK_VIDEO);
+            else startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), PICK_FOLDER);
+        }).show();
+    }
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (result != RESULT_OK || data == null || request != PICK_VIDEO && request != PICK_FOLDER) return;
+        List<Uri> selected = new ArrayList<>();
+        if (data.getData() != null) selected.add(data.getData());
+        else if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) selected.add(data.getClipData().getItemAt(i).getUri());
+        for (Uri uri : selected) try { getContentResolver().takePersistableUriPermission(uri, data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) { }
+        toast("正在读取视频，稍后会显示在视频库。");
+        mediaWork.execute(() -> {
+            int count = 0;
+            for (Uri uri : selected) try { if (request == PICK_FOLDER) count += library.importTree(uri); else { library.importVideo(uri); count++; } } catch (Exception ignored) { }
+            final int imported = count;
+            handler.post(() -> { if (!destroyed) toast(imported > 0 ? "已导入 " + imported + " 个视频" : "没有读取到可用视频，请重新选择。"); }); refreshLibrary();
+        });
+    }
+
+    private void buildDownload() {
+        heading("下载视频", "把喜欢的视频，留在手机里。");
+        TextView inputTitle = label("添加分享链接", 16, text, true); page.addView(inputTitle); gap(12);
+        shareInput = new EditText(this); shareInput.setTag("input_share"); shareInput.setTextColor(text); shareInput.setHintTextColor(muted); shareInput.setTextSize(14);
+        shareInput.setMinLines(4); shareInput.setGravity(Gravity.TOP); shareInput.setHint("粘贴抖音视频链接，或完整分享文案"); shareInput.setText(shareText);
+        shareInput.setPadding(dp(15), dp(15), dp(15), dp(15)); shareInput.setBackground(shape(surface, 16)); page.addView(shareInput, lp(-1, dp(138))); gap(10);
+        LinearLayout tools = new LinearLayout(this);
+        Button paste = button("粘贴", false); paste.setOnClickListener(view -> {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            if (clipboard.hasPrimaryClip() && clipboard.getPrimaryClip().getItemCount() > 0) shareInput.setText(clipboard.getPrimaryClip().getItemAt(0).coerceToText(this));
+        });
+        Button clear = button("清空", false); clear.setOnClickListener(view -> { shareInput.setText(""); shareText = ""; });
+        tools.addView(paste, lp(dp(92), dp(45))); LinearLayout.LayoutParams clearParams = lp(dp(92), dp(45)); clearParams.setMarginStart(dp(10)); tools.addView(clear, clearParams); page.addView(tools); gap(20);
+        TextView location = label("保存位置\nDownload / DouyinClip", 13, muted, false); location.setPadding(dp(15), dp(14), dp(15), dp(14)); location.setBackground(shape(surface, 14)); page.addView(location, lp(-1, -2)); gap(18);
+        startButton = button("解析并下载", true); startButton.setTag("action_download"); startButton.setOnClickListener(view -> beginDownload()); page.addView(startButton, lp(-1, dp(52))); gap(10);
+        cancelButton = button("取消任务", false); cancelButton.setTag("action_cancel"); cancelButton.setOnClickListener(view -> startService(new Intent(this, DownloadService.class).setAction(DownloadService.ACTION_CANCEL))); page.addView(cancelButton, lp(-1, dp(48))); gap(23);
+        taskTitle = label("", 16, text, true); taskTitle.setMaxLines(2); page.addView(taskTitle);
+        downloadProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); downloadProgress.setMax(1000); page.addView(downloadProgress, lp(-1, dp(18))); gap(10);
+        statusLabel = label("", 13, muted, false); statusLabel.setTag("download_status"); page.addView(statusLabel); gap(18);
+        TextView note = label("支持公开的单个视频。平台要求登录或验证时，解析可能暂时不可用；请稍后重试。", 12, muted, false); page.addView(note);
+        updateDownload();
+    }
+    private void beginDownload() {
+        shareText = shareInput.getText().toString().trim();
+        try { DouyinExtractor.extractShareUrl(shareText); }
+        catch (Exception error) { toast(error.getMessage()); return; }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 21);
+        startForegroundService(new Intent(this, DownloadService.class).setAction(DownloadService.ACTION_START).putExtra("share_text", shareText));
+        handler.postDelayed(this::updateDownload, 120);
+    }
+    private void updateDownload() {
+        if (destroyed || tab != 2 || startButton == null || shareInput == null) return;
+        DownloadService.Status state = DownloadService.current();
+        startButton.setEnabled(!state.busy); shareInput.setEnabled(!state.busy);
+        cancelButton.setVisibility(state.busy ? View.VISIBLE : View.GONE);
+        statusLabel.setText(state.message); taskTitle.setText(state.title);
+        downloadProgress.setIndeterminate(state.busy && state.total <= 0);
+        downloadProgress.setProgress(state.total > 0 ? (int)Math.min(1000, state.done * 1000 / state.total) : 0);
+    }
+
+    private void buildSettings() {
+        heading("设置", "你的视频库，留在你的手机。");
+        Button theme = button("主题风格 · " + THEMES[themeIndex], false); theme.setOnClickListener(view -> chooseTheme()); page.addView(theme, lp(-1, dp(54))); gap(18);
+        page.addView(label("本地保存", 17, text, true)); gap(8);
+        page.addView(label("下载的视频保存在 Download/DouyinClip。导入视频保留在原位置；收藏和主题设置只保存在本机。", 14, muted, false)); gap(24);
+        page.addView(label("分享链接导入", 17, text, true)); gap(8);
+        page.addView(label("可在抖音中复制链接后粘贴，或通过系统分享菜单将文字发送到 DouyinClip。只在你点击“解析并下载”后开始请求。", 14, muted, false)); gap(24);
+        page.addView(label("关于 DouyinClip", 17, text, true)); gap(8);
+        page.addView(label("安卓预览版 0.1.0 · Android 10+\n本地解析与保存，使用安卓自带播放器。视频兼容性以系统解码支持为准。", 14, muted, false)); gap(20);
+        Button source = button("查看开源手机分支", false); source.setOnClickListener(view -> {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/kuangry/douyinclip/tree/mobile"))); }
+            catch (android.content.ActivityNotFoundException missing) { toast("请在浏览器打开 github.com/kuangry/douyinclip/tree/mobile"); }
+        }); page.addView(source, lp(-1, dp(50)));
+    }
+    private void chooseTheme() {
+        String[] labels = new String[THEMES.length];
+        for (int i = 0; i < labels.length; i++) labels[i] = THEMES[i] + " · " + STYLES[i];
+        new AlertDialog.Builder(this).setTitle("主题风格").setSingleChoiceItems(labels, themeIndex, (dialog, which) -> {
+            if (tab == 2 && shareInput != null) shareText = shareInput.getText().toString();
+            themeIndex = which; getPreferences(MODE_PRIVATE).edit().putInt("theme", which).apply(); dialog.dismiss(); buildShell();
+        }).setNegativeButton("取消", null).show();
+    }
+    private void refreshLibrary() {
+        if (destroyed) return;
+        final List<LibraryStore.Item> loaded = library.all();
+        handler.post(() -> { if (!destroyed) { items = loaded; renderCards(); } });
+    }
+    private void receiveIntent(Intent intent) {
+        if (intent == null) return;
+        if (Intent.ACTION_SEND.equals(intent.getAction())) {
+            CharSequence incomingText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            String incoming = incomingText == null ? null : incomingText.toString();
+            if (incoming != null) { shareText = incoming.substring(0, Math.min(incoming.length(), 32768)); tab = 2; }
+        } else if (intent.getBooleanExtra("open_download", false)) tab = 2;
+    }
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (shareInput != null) shareText = shareInput.getText().toString();
+        setIntent(intent); receiveIntent(intent); buildShell();
+    }
+    @Override protected void onStart() {
+        super.onStart();
+        if (!receiverRegistered) {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, new IntentFilter(DownloadService.ACTION_STATUS), Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(receiver, new IntentFilter(DownloadService.ACTION_STATUS));
+            receiverRegistered = true;
+        }
+        refreshLibrary(); updateDownload();
+    }
+    @Override protected void onStop() { if (receiverRegistered) { unregisterReceiver(receiver); receiverRegistered = false; } super.onStop(); }
+    @Override protected void onSaveInstanceState(Bundle state) {
+        if (shareInput != null) shareText = shareInput.getText().toString();
+        state.putInt("tab", tab); state.putString("share", shareText); state.putString("query", query); super.onSaveInstanceState(state);
+    }
+    @Override protected void onDestroy() { destroyed = true; handler.removeCallbacksAndMessages(null); mediaWork.shutdownNow(); super.onDestroy(); }
+}

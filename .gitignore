@@ -38,3 +38,14 @@ settings.json
 .idea/
 .DS_Store
 Thumbs.db
+
+# Android outputs and local signing identity
+*.apk
+*.apk.sha256
+*.aab
+*.class
+*.p12
+*.jks
+*.keystore
+local.properties
+android/**/.build/
