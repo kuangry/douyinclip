@@ -53,7 +53,8 @@ public final class MobileChecks extends Instrumentation {
             if (result.get()) { require(true, description); return; }
             SystemClock.sleep(80);
         }
-        throw new AssertionError("Timed out: " + description);
+        throw new AssertionError("Timed out: " + description + "; activity draft=" + field(main, "shareText")
+                + "; visible input=" + (((EditText)main.getWindow().getDecorView().findViewWithTag("input_share")) == null ? "missing" : ((EditText)main.getWindow().getDecorView().findViewWithTag("input_share")).getText().toString()));
     }
     private byte[] digest(InputStream input) throws Exception {
         try (InputStream source = input) {
@@ -137,6 +138,12 @@ public final class MobileChecks extends Instrumentation {
                 clickTag("nav_2");
                 ui(() -> ((EditText)main.getWindow().getDecorView().findViewWithTag("input_share")).setText("7715137957770968511"));
                 clickTag("action_download");
+                ActivityMonitor themeMonitor = addMonitor(com.douyinclip.mobile.ThemePickerActivity.class.getName(), null, false);
+                clickTag("action_theme");
+                Activity themeWindow = waitForMonitorWithTimeout(themeMonitor, 8000); removeMonitor(themeMonitor);
+                require(themeWindow instanceof com.douyinclip.mobile.ThemePickerActivity, "Theme gallery opens while a real download is running");
+                ui(() -> ((com.douyinclip.mobile.ThemePickerActivity)themeWindow).applySelection());
+                waitUntil(() -> main.hasWindowFocus(), "Return from theme selection keeps the download page active");
                 long deadline = SystemClock.elapsedRealtime() + 65000;
                 while (SystemClock.elapsedRealtime() < deadline) {
                     com.douyinclip.mobile.DownloadService.Status progress = com.douyinclip.mobile.DownloadService.current();

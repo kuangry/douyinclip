@@ -1,6 +1,6 @@
 # Android 原生应用
 
-当前 APK 包名 `com.douyinclip.mobile`，版本 `0.1.0`，最低 Android 10/API 29，目标 Android 15/API 35。使用安卓平台自带的 UI、MediaPlayer、MediaStore 和 Storage Access Framework，没有额外运行库或 JNI `.so`，可在 ARM64 和模拟器架构上使用。
+当前 APK 包名 `com.douyinclip.mobile`，版本 `0.2.0`，最低 Android 10/API 29，目标 Android 15/API 35。使用安卓平台自带的 UI、MediaPlayer、MediaStore 和 Storage Access Framework，没有额外运行库或 JNI `.so`，可在 ARM64 和模拟器架构上使用。
 
 ## 构建
 
@@ -28,12 +28,16 @@ python build_apk.py --keystore 'C:\私有签名目录\mobile.p12' --key-alias do
 | `app/src/main/java/com/douyinclip/mobile/DouyinExtractor.java` | 分享识别、公开页面解析、逐跳地址校验、取消和完整 MP4 下载 |
 | `app/src/main/java/com/douyinclip/mobile/DownloadService.java` | 可见前台下载服务、通知进度与取消 |
 | `app/src/main/java/com/douyinclip/mobile/PlayerActivity.java` | 系统原生视频播放、原比例、透明触屏控件与生命周期释放 |
+| `app/src/main/java/com/douyinclip/mobile/ThemeCatalog.java` | 与 PC 对齐的十种主题、兼容旧版手机主题编号 |
+| `app/src/main/java/com/douyinclip/mobile/ThemeArtView.java` | 离线 Canvas 手机预览图与主题装饰纹理 |
+| `app/src/main/java/com/douyinclip/mobile/ThemePickerActivity.java` | 自适应卡片画廊、当前和选中标识、显式应用与取消 |
 
 ## 验证
 
 - `tests/extractor/`：主机离线测试，121 条断言。覆盖链接与作品匹配、签名 URL 保留、视频优先级、地址政策、原始字节、断传、备用地址、MP4、大小限制和取消；命令见该目录 README。
 - `tests/device/MobileChecks.java`：独立设备 Instrumentation 测试源，正式 APK 不包含此类。需要单独构建同签名测试包并提供一个有权使用的本地 MP4 作为测试包 `assets/sample.mp4`。
-- 已在 API 30 和 API 35 专用模拟器上分别通过 24 项实际设备检查，包含真实平台视频下载按钮的完整链路。没有连接实体一加 13；ColorOS 后台省电和具体真机解码表现仍待试用。
+- `tests/device/ThemeChecks.java`：验证十种预览确实不同、文本对比度、卡片选择与取消、应用持久化、重建后待选项以及草稿和搜索保留。
+- 已在 API 30 和 API 35 专用模拟器上分别通过 26 项功能检查和 71 项主题检查，包含真实下载时打开主题页、下载完成及实际播放。另核对竖横屏、大字号和窄屏布局。没有连接实体一加 13；ColorOS 后台省电和具体真机解码表现仍待试用。
 
 设备测试会在专用测试应用数据中重置视频库，并向模拟器 Download/DouyinClip 写入测试媒体。只在专用模拟器运行，不用于包含真实用户数据的手机。
 
