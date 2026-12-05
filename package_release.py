@@ -11,8 +11,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent
 SOURCE_FILES = (
-    "app.py", "douyin_core.py", "gallery.py", "video_library.py", "thumbnailer.py", "ui_theme.py",
-    "test_core.py", "test_app.py", "test_package.py", "test_library.py", "test_gallery.py", "test_theme.py",
+    "app.py", "douyin_core.py", "gallery.py", "video_library.py", "thumbnailer.py", "ui_theme.py", "themes.py", "theme_picker.py",
+    "test_core.py", "test_app.py", "test_package.py", "test_library.py", "test_gallery.py", "test_theme.py", "test_styles.py",
     "prepare_assets.py", "requirements.txt", "requirements-build.txt",
     "启动源码版.cmd", "README.md", "THIRD_PARTY_NOTICES.md", "LICENSE",
     "package_release.py",
@@ -36,7 +36,7 @@ def package_release(root: Path = ROOT) -> dict[str, object]:
         if not path.is_file():
             raise ValueError(f"发布所需文件缺失：{path.name}")
     if any((root / name).stat().st_mtime_ns > executable.stat().st_mtime_ns
-           for name in ("app.py", "douyin_core.py", "gallery.py", "video_library.py", "thumbnailer.py", "ui_theme.py")):
+           for name in ("app.py", "douyin_core.py", "gallery.py", "video_library.py", "thumbnailer.py", "ui_theme.py", "themes.py", "theme_picker.py")):
         raise ValueError("可执行程序早于当前源码，请重新构建后再发布。")
 
     release = root / "发布版"

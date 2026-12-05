@@ -1,4 +1,4 @@
-"""Shared graphite/mint visual language for the desktop interface."""
+"""Theme-aware desktop controls shared by the ten visual styles."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -9,50 +9,100 @@ import tkinter as tk
 from tkinter import font as tkfont
 from typing import Callable
 
-from PIL import Image, ImageDraw, ImageTk
+from PIL import Image, ImageColor, ImageDraw, ImageTk
 
-BG = "#101514"
-SIDEBAR = "#141B18"
-SURFACE = "#19211E"
-FIELD = "#111815"
-HOVER = "#24312A"
-TEXT = "#EFF4F0"
-SECONDARY = "#9AA99F"
-MUTED = "#6F8075"
-ACCENT = "#B7E4C7"
-ACCENT_HOVER = "#CDF2D9"
-LINE = "#29382F"
-SELECT = "#263D30"
-ERROR = "#F1A49B"
-SUCCESS = "#A7DDB6"
-FONT = "Microsoft YaHei UI"
-VERSION = "1.2.1"
+from themes import ThemeSpec, get_theme as find_theme, render_motif
+
+_theme = find_theme()
+VERSION = "1.3.0"
 
 
-def font(size: int = 10, weight: str = "normal") -> tuple:
-    return FONT, size, weight
+def get_theme() -> ThemeSpec:
+    return _theme
+
+
+def set_theme(theme_id: str | None = None) -> ThemeSpec:
+    """Select semantic style values before constructing or refreshing widgets."""
+    global _theme
+    _theme = find_theme(theme_id)
+    for key in ("bg", "sidebar", "surface", "field", "hover", "text", "secondary", "muted",
+                "accent", "accent_hover", "accent_text", "line", "select", "error", "success",
+                "font", "title_font", "mono_font"):
+        globals()[key.upper()] = getattr(_theme, key)
+    if "icon_image" in globals():
+        icon_image.cache_clear()
+        rounded_image.cache_clear()
+    return _theme
+
+
+set_theme()
+
+
+def font(size: int = 10, weight: str = "normal", *, title: bool = False, mono: bool = False) -> tuple:
+    return (TITLE_FONT if title else MONO_FONT if mono else FONT), size, weight
+
+
+def blend(first: str, second: str, amount: float) -> str:
+    a, b = ImageColor.getrgb(first), ImageColor.getrgb(second)
+    return "#" + "".join(f"{round(x * (1 - amount) + y * amount):02x}" for x, y in zip(a, b))
+
+
+def emphasis(background: str | None = None) -> str:
+    def light(value):
+        rgb = ImageColor.getrgb(value)
+        linear = [channel / 255 / 12.92 if channel / 255 <= .04045 else
+                  ((channel / 255 + .055) / 1.055) ** 2.4 for channel in rgb]
+        return sum(channel * weight for channel, weight in zip(linear, (.2126, .7152, .0722)))
+    backdrop = light(background or BG)
+    for color in (ACCENT, TEXT):
+        low, high = sorted((light(color), backdrop))
+        if (high + .05) / (low + .05) >= 4.5:
+            return color
+    return "#FFFFFF" if backdrop < .18 else "#171717"
 
 
 def parent_color(parent: tk.Misc) -> str:
     try:
-        return str(parent.cget("background"))
+        value = str(parent.cget("background"))
+        # Tk accepts system colour names which Pillow cannot resolve.
+        red, green, blue = parent.winfo_rgb(value)
+        return f"#{red // 257:02x}{green // 257:02x}{blue // 257:02x}"
     except tk.TclError:
         return BG
 
 
 @lru_cache(maxsize=32)
 def rounded_image(width: int, height: int, radius: int, fill: str, background: str,
-                  outline: str | None = None) -> Image.Image:
+                  outline: str | None = None, *, border_width: int = 1, shadow: int = 0) -> Image.Image:
     scale = 3
-    image = Image.new("RGB", (max(1, width) * scale, max(1, height) * scale), background)
+    width, height = max(1, width), max(1, height)
+    image = Image.new("RGB", (width * scale, height * scale), background)
     draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((0, 0, width * scale - 1, height * scale - 1), radius=radius * scale,
-                           fill=fill, outline=outline, width=scale if outline else 1)
-    return image.resize((max(1, width), max(1, height)), Image.Resampling.LANCZOS)
+    offset = min(max(0, shadow), width - 1, height - 1) * scale
+    if offset:
+        shadow_ink = TEXT if get_theme().kind in ("brutal", "pixel") else blend(BG, TEXT, .13)
+        draw.rounded_rectangle((offset, offset, width * scale - 1, height * scale - 1),
+                               radius=radius * scale, fill=shadow_ink)
+    bounds = (0, 0, width * scale - 1 - offset, height * scale - 1 - offset)
+    draw.rounded_rectangle(bounds, radius=radius * scale, fill=fill,
+                           outline=outline, width=max(1, border_width * scale))
+    if get_theme().kind in ("glass", "chrome") and fill in (SURFACE, FIELD, SIDEBAR) and min(width, height) > 2 * (border_width + shadow) + 1:
+        mask = Image.new("L", image.size)
+        inset = max(1, border_width * scale) if outline else 0
+        ImageDraw.Draw(mask).rounded_rectangle((inset, inset, bounds[2] - inset, bounds[3] - inset),
+                                               radius=max(0, radius * scale - inset), fill=255)
+        gradient = Image.new("RGB", image.size)
+        painter = ImageDraw.Draw(gradient)
+        for y in range(height * scale):
+            amount = .12 * (1 - y / max(1, height * scale - 1))
+            painter.line((0, y, width * scale, y), fill=blend(fill, "#ffffff", amount))
+        image.paste(gradient, (0, 0), mask)
+    return image.resize((width, height), Image.Resampling.LANCZOS)
 
 
 @lru_cache(maxsize=256)
-def icon_image(name: str, size: int = 20, color: str = SECONDARY) -> Image.Image:
+def icon_image(name: str, size: int = 20, color: str | None = None) -> Image.Image:
+    color = color or SECONDARY
     scale = 4
     image = Image.new("RGBA", (size * scale, size * scale))
     draw = ImageDraw.Draw(image)
@@ -135,9 +185,13 @@ def icon_image(name: str, size: int = 20, color: str = SECONDARY) -> Image.Image
         box((5, 6, 21, 21), 2)
         line([(3, 17), (3, 3), (17, 3)])
         draw.polygon(points([(11, 10), (16, 13.5), (11, 17)]), fill=color)
+    elif name == "palette":
+        ellipse((3, 3, 21, 21))
+        for x, y in ((8, 8), (14, 7), (17, 12), (8, 15)):
+            ellipse((x - 1.2, y - 1.2, x + 1.2, y + 1.2), fill=color)
     elif name == "logo":
         box((1, 1, 23, 23), 7, fill=color)
-        ink = BG
+        ink = ACCENT_TEXT
         draw.polygon(points([(8, 6.5), (17, 12), (8, 17.5)]), fill=ink)
         draw.line(points([(18.5, 7), (18.5, 17)]), fill=ink, width=stroke)
     else:
@@ -145,7 +199,7 @@ def icon_image(name: str, size: int = 20, color: str = SECONDARY) -> Image.Image
     return image.resize((size, size), Image.Resampling.LANCZOS)
 
 
-def icon_photo(master: tk.Misc, name: str, size: int = 20, color: str = SECONDARY) -> ImageTk.PhotoImage:
+def icon_photo(master: tk.Misc, name: str, size: int = 20, color: str | None = None) -> ImageTk.PhotoImage:
     return ImageTk.PhotoImage(icon_image(name, size, color), master=master)
 
 
@@ -211,28 +265,30 @@ class Button(tk.Canvas):
         variant = self._variant
         fill, ink, outline = SURFACE, TEXT, LINE
         if variant == "primary":
-            fill, ink, outline = ACCENT, BG, None
+            fill, ink, outline = ACCENT, ACCENT_TEXT, None
             if self._hover:
                 fill = ACCENT_HOVER
         elif variant == "nav":
-            fill, ink, outline = (SELECT, ACCENT, None) if self._selected else (self._background, SECONDARY, None)
+            fill, ink, outline = (SELECT, emphasis(SELECT), None) if self._selected else (self._background, SECONDARY, None)
         elif variant == "chip":
-            fill, ink, outline = (SELECT, ACCENT, None) if self._selected else (self._background, SECONDARY, None)
+            fill, ink, outline = (SELECT, emphasis(SELECT), None) if self._selected else (self._background, SECONDARY, None)
         elif variant in ("ghost", "icon"):
             fill, ink, outline = self._background, SECONDARY, None
         if self._hover and variant != "primary":
             fill = HOVER if not self._selected else SELECT
-            ink = TEXT if not self._selected else ACCENT
+            ink = TEXT if not self._selected else emphasis(SELECT)
         if self._pressed:
-            fill = SELECT if variant != "primary" else "#9ACDAA"
+            fill = SELECT if variant != "primary" else blend(ACCENT, TEXT, .13)
         if self._state == "disabled":
             fill, ink, outline = SURFACE, MUTED, None
         if self._focus and self._state != "disabled":
-            outline = ACCENT
+            outline = emphasis(fill)
         ink = self._foreground or ink
         self.delete("all")
-        self._image = ImageTk.PhotoImage(rounded_image(max(1, width), height, 9, fill,
-                                                     self._background, outline), master=self)
+        self._image = ImageTk.PhotoImage(rounded_image(max(1, width), height, get_theme().button_radius, fill,
+                                                     self._background, outline,
+                                                     border_width=get_theme().border_width,
+                                                     shadow=get_theme().shadow if variant in ("primary", "secondary") else 0), master=self)
         self.create_image(0, 0, image=self._image, anchor="nw")
         text_width = tkfont.Font(self, font=self._font).measure(self._text)
         total = text_width + (27 if self._icon and self._text else 20 if self._icon else 0)
@@ -285,11 +341,12 @@ class Button(tk.Canvas):
 
 
 class Panel(tk.Frame):
-    def __init__(self, parent: tk.Misc, *, background: str | None = None, fill: str = SURFACE,
-                 radius: int = 14, padding: int = 20):
+    def __init__(self, parent: tk.Misc, *, background: str | None = None, fill: str | None = None,
+                 radius: int | None = None, padding: int = 20):
         super().__init__(parent, bg=background or parent_color(parent), borderwidth=0, highlightthickness=0)
+        fill = fill or SURFACE
         self._fill = fill
-        self._radius = radius
+        self._radius = get_theme().radius if radius is None else radius
         self._image = None
         self._canvas = tk.Canvas(self, bg=self.cget("bg"), highlightthickness=0, borderwidth=0)
         self._canvas.place(x=0, y=0, relwidth=1, relheight=1)
@@ -301,7 +358,9 @@ class Panel(tk.Frame):
         if event.widget is not self:
             return
         self._image = ImageTk.PhotoImage(rounded_image(max(1, event.width), max(1, event.height), self._radius,
-                                                     self._fill, self.cget("bg")), master=self)
+                                                     self._fill, self.cget("bg"), LINE,
+                                                     border_width=get_theme().border_width,
+                                                     shadow=get_theme().shadow), master=self)
         self._canvas.delete("all")
         self._canvas.create_image(0, 0, image=self._image, anchor="nw")
 
@@ -371,8 +430,9 @@ class PopupMenu(tk.Toplevel):
             return
         self.canvas.delete("all")
         self._images.clear()
-        background = ImageTk.PhotoImage(rounded_image(self._width, self._height, 12,
-                                                      SURFACE, BG, LINE), master=self)
+        background = ImageTk.PhotoImage(rounded_image(self._width, self._height, get_theme().radius,
+                                                      SURFACE, BG, LINE,
+                                                      border_width=get_theme().border_width), master=self)
         self._images.append(background)
         self.canvas.create_image(0, 0, image=background, anchor="nw")
         for index, top, bottom in self._rows:
@@ -381,11 +441,11 @@ class PopupMenu(tk.Toplevel):
                 self.canvas.create_line(16, top + 4, self._width - 16, top + 4, fill=LINE)
                 continue
             active = index == self._active and item.enabled
-            ink = ACCENT if item.checked else TEXT if active else SECONDARY
+            ink = emphasis(SELECT if active else SURFACE) if item.checked else TEXT if active else SECONDARY
             if not item.enabled:
                 ink = MUTED
             if active:
-                highlight = ImageTk.PhotoImage(rounded_image(self._width - 16, 36, 7,
+                highlight = ImageTk.PhotoImage(rounded_image(self._width - 16, 36, min(7, get_theme().button_radius),
                                                              SELECT, SURFACE), master=self)
                 self._images.append(highlight)
                 self.canvas.create_image(8, top + 1, image=highlight, anchor="nw")
@@ -396,7 +456,7 @@ class PopupMenu(tk.Toplevel):
             self.canvas.create_text(46 if item.icon else 18, (top + bottom) / 2,
                                     text=item.label, anchor="w", fill=ink, font=font(10))
             if item.checked:
-                check = icon_photo(self, "check", 15, ACCENT)
+                check = icon_photo(self, "check", 15, emphasis(SELECT if active else SURFACE))
                 self._images.append(check)
                 self.canvas.create_image(self._width - 23, (top + bottom) / 2, image=check)
 
@@ -528,7 +588,7 @@ class PopupMenu(tk.Toplevel):
             gdi32.CreateRoundRectRgn.argtypes = [ctypes.c_int] * 6
             gdi32.CreateRoundRectRgn.restype = wintypes.HANDLE
             gdi32.DeleteObject.argtypes = [wintypes.HANDLE]
-            region = gdi32.CreateRoundRectRgn(0, 0, self._width + 1, self._height + 1, 24, 24)
+            region = gdi32.CreateRoundRectRgn(0, 0, self._width + 1, self._height + 1, get_theme().radius * 2, get_theme().radius * 2)
             if region and not user32.SetWindowRgn(user32.GetAncestor(self.winfo_id(), 2), region, True):
                 # A successful SetWindowRgn transfers region ownership to Windows.
                 gdi32.DeleteObject(region)
@@ -589,3 +649,22 @@ class PopupMenu(tk.Toplevel):
         if getattr(self._owner, "_theme_popup", None) is self:
             self._owner._theme_popup = None
         self.destroy()
+
+
+class MotifStrip(tk.Canvas):
+    """A restrained material/signature strip, redrawn at the actual widget width."""
+    def __init__(self, parent: tk.Misc, *, height: int = 38):
+        super().__init__(parent, bg=BG, height=height, highlightthickness=0, borderwidth=0)
+        self._height = height
+        self._photo = None
+        self._last_size = None
+        self.bind("<Configure>", self._redraw)
+
+    def _redraw(self, event):
+        size = (max(1, event.width), self._height, get_theme().id)
+        if size == self._last_size:
+            return
+        self._last_size = size
+        self._photo = ImageTk.PhotoImage(render_motif(get_theme(), size[0], size[1]), master=self)
+        self.delete("all")
+        self.create_image(0, 0, image=self._photo, anchor="nw")
