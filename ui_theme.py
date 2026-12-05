@@ -14,7 +14,7 @@ from PIL import Image, ImageColor, ImageDraw, ImageTk
 from themes import ThemeSpec, get_theme as find_theme, render_motif
 
 _theme = find_theme()
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 
 
 def get_theme() -> ThemeSpec:
@@ -176,6 +176,25 @@ def icon_image(name: str, size: int = 20, color: str | None = None) -> Image.Ima
         line([(6, 18), (18, 6)])
     elif name == "play":
         draw.polygon(points([(9, 5), (20, 12), (9, 19)]), fill=color)
+    elif name == "pause":
+        box((6, 4, 10, 20), 1, fill=color)
+        box((14, 4, 18, 20), 1, fill=color)
+    elif name == "chevron_left":
+        line([(15, 6), (9, 12), (15, 18)])
+    elif name in ("fullscreen", "restore"):
+        for values in ([(9, 3), (3, 3), (3, 9)], [(15, 3), (21, 3), (21, 9)],
+                       [(3, 15), (3, 21), (9, 21)], [(15, 21), (21, 21), (21, 15)]):
+            line(values)
+        if name == "restore":
+            box((8, 8, 16, 16), 1)
+    elif name in ("volume", "mute"):
+        line([(3, 9), (7, 9), (12, 5), (12, 19), (7, 15), (3, 15), (3, 9)])
+        if name == "volume":
+            draw.arc(tuple(round(value * unit) for value in (7, 3, 22, 21)), -55, 55, fill=color, width=stroke)
+            draw.arc(tuple(round(value * unit) for value in (9, 7, 18, 17)), -55, 55, fill=color, width=stroke)
+        else:
+            line([(16, 9), (21, 15)])
+            line([(16, 15), (21, 9)])
     elif name == "check":
         line([(5, 12), (10, 17), (20, 6)])
     elif name == "more":

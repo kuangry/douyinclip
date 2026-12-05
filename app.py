@@ -28,6 +28,7 @@ from douyin_core import (
 )
 
 from gallery import GalleryView
+from player_view import PlayerView
 from video_library import VideoLibrary
 
 
@@ -169,6 +170,10 @@ class DouyinClipApp:
         self._advanced_open = False
         self._progress_mode = "determinate"
         self._page = "library"
+        self.player: PlayerView | None = None
+        self._player_return_page = "library"
+        self._player_fullscreen = False
+        self._window_before_fullscreen = None
         self._library_after: str | None = None
         self._temporary_library = tempfile.TemporaryDirectory(prefix="douyinclip-library-") if not persist_settings and library_dir is None else None
         data_dir = Path(self._temporary_library.name) if self._temporary_library else library_dir
@@ -212,6 +217,7 @@ class DouyinClipApp:
         self.root.bind("<Control-Return>", lambda _event: self.start_download())
         self.root.bind("<Control-f>", self._focus_library_search)
         self.root.bind("<F5>", lambda _event: self.gallery.refresh())
+        self.root.bind("<KeyPress>", self._player_key, add="+")
         self.root.bind_all("<MouseWheel>", self._mousewheel, add="+")
         self.show_page("library")
         self._library_after = self.root.after(100, self._refresh_library)
@@ -303,7 +309,8 @@ class DouyinClipApp:
         self.gallery = GalleryView(self._pages, library=self.library, folder_var=self.folder_var,
                                    on_download=lambda: self.show_page("download"),
                                    on_choose_folder=self.choose_folder, on_open_folder=self.open_folder,
-                                   on_browse=lambda: self.show_page("library"))
+                                   on_browse=lambda: self.show_page("library"),
+                                   on_play=self.play_video)
         self.gallery.grid(row=0, column=0, sticky="nsew")
 
     def _build_sidebar(self) -> None:
@@ -433,12 +440,16 @@ class DouyinClipApp:
         self.status_label.configure(foreground=recolor(status_color))
         self.video_title.configure(foreground=recolor(title_color))
         self.gallery.apply_theme()
-        if self._page == "download":
+        if self.player is not None:
+            self.player.apply_theme()
+        if self._page == "player":
+            self.player.tkraise()
+        elif self._page == "download":
             self.download_page.tkraise()
         else:
             self.gallery.tkraise()
         for key, button in self._nav_buttons.items():
-            button.set_selected(key == self._page)
+            button.set_selected(key == (self._player_return_page if self._page == "player" else self._page))
         self._sidebar_status_changed()
         self._save_settings()
         _style_windows_titlebar(self.root.winfo_id())
@@ -465,6 +476,9 @@ class DouyinClipApp:
         self.folder_name_var.set(name if len(name) <= 17 else name[:15] + "…")
 
     def show_page(self, page: str) -> None:
+        if self._page == "player" and self.player is not None:
+            self._set_player_fullscreen(False)
+            self.player.stop()
         self._page = page
         if page == "download":
             self.download_page.tkraise()
@@ -473,6 +487,80 @@ class DouyinClipApp:
             self.gallery.tkraise()
         for key, button in self._nav_buttons.items():
             button.set_selected(key == page)
+
+    def play_video(self, path: Path, title: str = "") -> None:
+        if self._closing:
+            return
+        if self._page != "player":
+            self._player_return_page = self._page
+        if self.player is None:
+            self.player = PlayerView(self._pages, on_back=self._return_from_player,
+                                     on_fullscreen=self._toggle_player_fullscreen)
+            self.player.grid(row=0, column=0, sticky="nsew")
+        self._page = "player"
+        self.player.tkraise()
+        self.player.open(Path(path), title=title)
+
+    def _return_from_player(self) -> None:
+        self._set_player_fullscreen(False)
+        if self.player is not None:
+            self.player.stop()
+        self._page = self._player_return_page
+        if self._page == "download":
+            self.download_page.tkraise()
+        else:
+            self.gallery.tkraise()
+        for key, button in self._nav_buttons.items():
+            button.set_selected(key == self._page)
+
+    def _toggle_player_fullscreen(self) -> None:
+        self._set_player_fullscreen(not self._player_fullscreen)
+
+    def _set_player_fullscreen(self, enabled: bool) -> None:
+        if self.player is None or enabled == self._player_fullscreen:
+            return
+        if enabled:
+            self._window_before_fullscreen = (self.root.geometry(), self.root.state())
+            self.sidebar.grid_remove()
+            self._shell_rule.grid_remove()
+        self._player_fullscreen = enabled
+        self.root.attributes("-fullscreen", enabled)
+        self.player.set_fullscreen(enabled)
+        if not enabled:
+            self.sidebar.grid()
+            self._shell_rule.grid()
+            if self._window_before_fullscreen is not None:
+                geometry, state = self._window_before_fullscreen
+                self.root.geometry(geometry)
+                self.root.state(state)
+            _style_windows_titlebar(self.root.winfo_id())
+
+    def _player_key(self, event):
+        if self._page != "player" or self.player is None or self._closing:
+            return None
+        if event.widget.winfo_toplevel() is not self.root or event.state & 0x4:
+            return None
+        key = event.keysym.lower()
+        if key == "space" and isinstance(event.widget, ui.Button):
+            return None  # The focused button already handles this key.
+        if key == "space":
+            self.player.toggle_pause()
+        elif key == "escape":
+            if self._player_fullscreen:
+                self._set_player_fullscreen(False)
+            else:
+                self._return_from_player()
+        elif key == "f":
+            self._toggle_player_fullscreen()
+        elif key == "m":
+            self.player.toggle_mute()
+        elif key in ("left", "right"):
+            self.player.seek_relative(-5 if key == "left" else 5)
+        elif key in ("up", "down"):
+            self.player.set_volume(self.player._volume + (.05 if key == "up" else -.05))
+        else:
+            return None
+        return "break"
 
     def _focus_library_search(self, _event=None):
         self.show_page("library")
@@ -665,6 +753,8 @@ class DouyinClipApp:
             label.configure(wraplength=max(80, (wrap - 36) // 4))
 
     def _mousewheel(self, event: tk.Event) -> str | None:
+        if self._page == "player":
+            return "break"
         if not self._closing and self._page != "download":
             return self.gallery.on_mousewheel(event)
         if self._closing or event.widget is self.share_text:
@@ -967,7 +1057,8 @@ class DouyinClipApp:
                                           duration=info.duration if info else 0,
                                           video_id=info.video_id if info else "")
             self._finish("downloaded", "已保存：" + _safe_message(self._last_download.name, 240))
-            self.gallery.clear_filters()
+            if self._page != "player":
+                self.gallery.clear_filters()
         elif kind == "cancelled":
             self._finish("cancelled", "任务已取消，可以重新开始。")
         elif kind == "error":
@@ -1077,7 +1168,7 @@ class DouyinClipApp:
                 self._last_download = None
                 self._set_status("文件不存在", "视频文件可能已被移动或删除，请打开保存目录检查。", ui.ERROR)
                 return
-            os.startfile(str(self._last_download))
+            self.play_video(self._last_download, self.title_var.get())
         except (OSError, ValueError, AttributeError) as error:
             self._set_status("无法打开视频", _friendly_error(error), ui.ERROR)
 
@@ -1085,6 +1176,9 @@ class DouyinClipApp:
         if self._closing:
             return
         self._closing = True
+        self._set_player_fullscreen(False)
+        if self.player is not None:
+            self.player.close()
         if self._theme_picker is not None and self._theme_picker.winfo_exists():
             self._theme_picker.close()
         if self._cancel_event is not None:
@@ -1108,7 +1202,7 @@ class DouyinClipApp:
         """Keep Tk alive until the worker's finally blocks have cleaned up."""
         self._poll_after = None
         worker = self._worker
-        if (worker is not None and worker.is_alive()) or self.gallery.worker_alive:
+        if (worker is not None and worker.is_alive()) or self.gallery.worker_alive or (self.player is not None and self.player.alive):
             self._poll_after = self.root.after(40, self._wait_for_worker)
             return
         self.root.destroy()
@@ -1183,7 +1277,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--smoke-page", choices=("library", "download"), default="library")
     parser.add_argument("--smoke-popup", choices=("sort", "video", "themes"), help=argparse.SUPPRESS)
     parser.add_argument("--theme", choices=tuple(theme.id for theme in CATALOG), help="指定界面主题")
+    parser.add_argument("--smoke-video", metavar="视频路径", help=argparse.SUPPRESS)
     arguments = parser.parse_args(argv)
+    if arguments.smoke_video and not arguments.smoke_test:
+        parser.error("--smoke-video requires --smoke-test")
     if arguments.smoke_popup and not arguments.smoke_test:
         parser.error("--smoke-popup requires --smoke-test")
     _enable_windows_dpi_awareness()
@@ -1200,8 +1297,9 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.smoke_test:
         started = time.monotonic()
         popup_preview = None
+        playback_started = False
         def capture_and_close() -> None:
-            nonlocal result, popup_preview
+            nonlocal result, popup_preview, playback_started
             if time.monotonic() - started < 0.8 or (not app.gallery.idle and time.monotonic() - started < 20):
                 root.after(100, capture_and_close)
                 return
@@ -1211,6 +1309,24 @@ def main(argv: list[str] | None = None) -> int:
                 if popup_preview is None:
                     root.lift()
                 root.update()
+                if arguments.smoke_video:
+                    if not playback_started:
+                        app.play_video(Path(arguments.smoke_video))
+                        playback_started = True
+                        defer_capture = True
+                        root.after(100, capture_and_close)
+                        return
+                    player = app.player
+                    state = player.engine.snapshot() if player and player.engine else None
+                    if state is None or state.status == "error":
+                        raise RuntimeError(state.error if state else "Embedded player did not start")
+                    if state.position < 1.0 or min(state.video_size) <= 0:
+                        if time.monotonic() - started > 15:
+                            raise RuntimeError("Embedded playback did not advance")
+                        defer_capture = True
+                        root.after(100, capture_and_close)
+                        return
+                    print(f"PLAYER_OK: native position={state.position:.3f}s, video={state.video_size}")
                 if arguments.smoke_popup and popup_preview is None:
                     if arguments.smoke_popup == "themes":
                         popup_preview = app.open_theme_picker()
@@ -1249,6 +1365,12 @@ def main(argv: list[str] | None = None) -> int:
                         user32.GetAncestor.restype = wintypes.HWND
                         frame = user32.GetAncestor(root.winfo_id(), 2)
                         image = ImageGrab.grab(window=frame)
+                        if arguments.smoke_video:
+                            root.attributes("-topmost", True)
+                            root.lift()
+                            root.update()
+                            image = ImageGrab.grab(bbox=(left, top, left + root.winfo_width(),
+                                                        top + root.winfo_height()), all_screens=True)
                         if popup_preview is not None:
                             if not popup_preview.winfo_viewable():
                                 raise RuntimeError("Popup closed before its screenshot")

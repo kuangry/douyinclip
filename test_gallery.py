@@ -34,9 +34,11 @@ class GalleryTests(unittest.TestCase):
         self.root.report_callback_exception = lambda *error: self.errors.append(error)
         self.folder = tk.StringVar(self.root, str(self.videos))
         self.downloads = []
+        self.plays = []
         self.view = GalleryView(self.root, library=self.library, folder_var=self.folder,
                                 on_download=lambda: self.downloads.append(True),
-                                on_choose_folder=lambda: None, on_open_folder=lambda: None)
+                                on_choose_folder=lambda: None, on_open_folder=lambda: None,
+                                on_play=lambda path, title: self.plays.append((path, title)))
         self.view.pack(fill="both", expand=True)
         self.root.update()
 
@@ -205,10 +207,13 @@ class GalleryTests(unittest.TestCase):
         self.assertIn(str(entry.path), self.view._cards)
         self.assertEqual(self.view._requested, set())
         with patch("os.startfile") as opener:
+            played = []
+            self.view.on_play = lambda path, title: played.append((path, title))
             self.view._cards[str(entry.path)][0].event_generate("<Button-1>")
             self.root.update()
             self.view.play(entry)
-        opener.assert_called_with(str(entry.path))
+        self.assertIn((entry.path, entry.title), played)
+        opener.assert_not_called()
 
     def test_deleted_video_disappears_on_refresh(self):
         entry = self.make_video("gone.mp4")

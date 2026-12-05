@@ -56,3 +56,13 @@ Project links:
 
 The generated release includes the applicable notices; retain them when
 redistributing the application.
+
+
+## Embedded local playback
+
+The in-application player calls the Windows Media Foundation / MFPlay API through
+Python ctypes. Media Foundation and its codecs are operating-system components;
+this release does not redistribute Windows system DLLs, FFmpeg, ffpyplayer, SDL,
+or any separate media-player executable. The UI and native API wrapper are project
+source under the project's MIT license. Media compatibility depends on the codecs
+provided by the user's Windows installation.

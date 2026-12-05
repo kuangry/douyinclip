@@ -37,7 +37,8 @@ class GalleryView(tk.Frame):
     def __init__(self, parent: tk.Misc, *, library: VideoLibrary, folder_var: tk.StringVar,
                  on_download: Callable[[], None], on_choose_folder: Callable[[], None],
                  on_open_folder: Callable[[], None],
-                 on_browse: Callable[[], None] | None = None) -> None:
+                 on_browse: Callable[[], None] | None = None,
+                 on_play: Callable[[Path, str], None] | None = None) -> None:
         super().__init__(parent, background=ui.BG)
         self.library = library
         self.folder_var = folder_var
@@ -45,6 +46,7 @@ class GalleryView(tk.Frame):
         self.on_choose_folder = on_choose_folder
         self.on_open_folder = on_open_folder
         self.on_browse = on_browse or (lambda: self.set_favorites(False))
+        self.on_play = on_play
         self.entries: list[VideoEntry] = []
         self.filtered: list[VideoEntry] = []
         self._closed = False
@@ -526,11 +528,13 @@ class GalleryView(tk.Frame):
         return menu.show(x=self.winfo_pointerx(), y=self.winfo_pointery())
 
     def play(self, entry):
-        import os
         try:
             if not entry.path.is_file():
                 raise FileNotFoundError()
-            os.startfile(str(entry.path))
+            if self.on_play is not None:
+                self.on_play(entry.path, entry.title)
+            else:
+                self.notify("内置播放器尚未就绪，请重新打开程序。")
         except (OSError, AttributeError, ValueError):
             self.notify("无法打开视频，文件可能已被移动；请刷新目录后重试。")
 
