@@ -119,8 +119,9 @@ public final class MobileChecks extends Instrumentation {
             ui(() -> position.set(((MediaPlayer)field(player, "player")).getCurrentPosition()));
             SystemClock.sleep(400);
             ui(() -> require(Math.abs(((MediaPlayer)field(player, "player")).getCurrentPosition() - position.get()) < 100, "Pause keeps playback clock stable"));
-            ui(() -> player.getWindow().getDecorView().findViewWithTag("feed_mute").performClick());
-            require(Boolean.TRUE.equals(field(player, "muted")), "Touch mute updates player state");
+            ui(() -> require(player.getWindow().getDecorView().findViewWithTag("feed_mute") == null
+                    && player.getVolumeControlStream() == android.media.AudioManager.STREAM_MUSIC,
+                    "Feed has no sound button and keeps the system media-volume stream"));
             ui(() -> require(((MediaPlayer)field(player, "player")).isLooping(), "Feed loops the current video without an ended panel"));
             require(player.getCurrentIndex() == 0 && saved.uri.equals(player.getCurrentUri()), "Single-item feed starts at the selected video");
             ui(() -> player.onBackPressed());

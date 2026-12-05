@@ -70,7 +70,7 @@ public class PlayerActivity extends Activity {
     private FeedPager pager;
     private FrameLayout topShade, bottomShade;
     private LinearLayout header, bottom, metadata, actions;
-    private TextView positionView, titleView, authorView, hint, error, pause, favorite, mute;
+    private TextView positionView, titleView, authorView, hint, error, pause, favorite;
     private TextView heartFlash;
     private SeekBar timeline;
     private Page currentPage;
@@ -79,7 +79,7 @@ public class PlayerActivity extends Activity {
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
     private OnBackInvokedCallback backCallback;
-    private boolean prepared, muted, destroyed;
+    private boolean prepared, destroyed;
     private boolean active, playWhenReady = true, hasFocus, failed, seeking, resumeAfterSeek, playIntentBeforeStop;
     private float volume = .8f;
     private int currentIndex, savedPosition, duration, videoWidth, videoHeight, generation;
@@ -133,7 +133,6 @@ public class PlayerActivity extends Activity {
             for (int i = 0; i < items.size(); i++) if (items.get(i).uri.equals(selected)) currentIndex = i;
             savedPosition = state.getInt("position", 0);
             playWhenReady = !state.getBoolean("paused", false);
-            muted = state.getBoolean("muted", false);
             volume = state.getFloat("volume", .8f);
             String favoriteUri = state.getString("favorite_uri");
             if (favoriteUri != null) favorites.put(favoriteUri, state.getBoolean("favorite_value"));
@@ -218,10 +217,7 @@ public class PlayerActivity extends Activity {
         actions.setPadding(0, 0, dp(8), 0);
         favorite = action("收藏", "heart", "feed_favorite", v -> setFavorite(!isFavorite()));
         TextView share = action("分享", "share", "feed_share", v -> shareCurrent());
-        mute = action("声音", "volume", "feed_mute", v -> {
-            muted = !muted; applyVolume(); updateActions();
-        });
-        for (TextView view : new TextView[]{favorite, share, mute})
+        for (TextView view : new TextView[]{favorite, share})
             actions.addView(view, new LinearLayout.LayoutParams(dp(64), dp(72)));
         row.addView(actions, new LinearLayout.LayoutParams(dp(76), -2));
         bottom.addView(row, new LinearLayout.LayoutParams(-1, -2));
@@ -542,7 +538,7 @@ public class PlayerActivity extends Activity {
     }
     private void applyVolume() {
         if (player != null) try {
-            float level = muted ? 0 : Math.max(0, Math.min(1, volume));
+            float level = Math.max(0, Math.min(1, volume));
             player.setVolume(level, level);
         } catch (IllegalStateException ignored) { }
     }
@@ -627,9 +623,6 @@ public class PlayerActivity extends Activity {
         favorite.setTextColor(saved ? HEART : WHITE);
         favorite.setCompoundDrawablesWithIntrinsicBounds(null, new Glyph(saved ? "heart_fill" : "heart", dp(30), saved ? HEART : WHITE), null, null);
         favorite.setContentDescription(saved ? "已收藏，点按取消收藏" : "收藏视频");
-        mute.setText(muted ? "已静音" : "声音");
-        mute.setCompoundDrawablesWithIntrinsicBounds(null, new Glyph(muted ? "mute" : "volume", dp(29), WHITE), null, null);
-        mute.setContentDescription(muted ? "取消静音" : "静音");
     }
     private void animateHeart(float x, float y) {
         heartFlash.animate().cancel();
@@ -677,7 +670,7 @@ public class PlayerActivity extends Activity {
         updateProgress();
         state.putString("currentUri", getCurrentUri()); state.putInt("index", currentIndex);
         state.putInt("position", savedPosition); state.putBoolean("paused", !(active ? playWhenReady : playIntentBeforeStop));
-        state.putBoolean("muted", muted); state.putFloat("volume", volume);
+        state.putFloat("volume", volume);
         state.putString("favorite_uri", getCurrentUri()); state.putBoolean("favorite_value", isFavorite());
         super.onSaveInstanceState(state);
     }
@@ -764,15 +757,6 @@ public class PlayerActivity extends Activity {
                 path.moveTo(14, 3); path.lineTo(22, 10); path.lineTo(14, 17); path.lineTo(14, 12);
                 path.cubicTo(7, 12, 4, 15, 2, 21); path.cubicTo(2, 10, 6, 7, 14, 7); path.close();
                 canvas.drawPath(path, paint);
-            } else {
-                path.moveTo(3, 9); path.lineTo(7, 9); path.lineTo(12, 5); path.lineTo(12, 19);
-                path.lineTo(7, 15); path.lineTo(3, 15); path.close(); canvas.drawPath(path, paint);
-                if ("mute".equals(name)) {
-                    canvas.drawLine(16, 9, 22, 15, paint); canvas.drawLine(16, 15, 22, 9, paint);
-                } else {
-                    canvas.drawArc(10, 4, 23, 20, -60, 120, false, paint);
-                    canvas.drawArc(12, 8, 18, 16, -60, 120, false, paint);
-                }
             }
             canvas.restoreToCount(save);
         }

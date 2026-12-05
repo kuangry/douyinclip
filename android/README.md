@@ -1,6 +1,6 @@
 # Android 原生应用
 
-当前 APK 包名 `com.douyinclip.mobile`，版本 `0.3.0`，最低 Android 10/API 29，目标 Android 15/API 35。使用安卓平台自带的 UI、MediaPlayer、MediaStore 和 Storage Access Framework，没有额外运行库或 JNI `.so`，可在 ARM64 和模拟器架构上使用。
+当前 APK 包名 `com.douyinclip.mobile`，版本 `0.3.1`，最低 Android 10/API 29，目标 Android 15/API 35。使用安卓平台自带的 UI、MediaPlayer、MediaStore 和 Storage Access Framework，没有额外运行库或 JNI `.so`，可在 ARM64 和模拟器架构上使用。
 
 ## 构建
 
@@ -40,7 +40,7 @@ python build_apk.py --keystore 'C:\私有签名目录\mobile.p12' --key-alias do
 - `tests/device/MobileChecks.java`：独立设备 Instrumentation 测试源，正式 APK 不包含此类。需要单独构建同签名测试包并提供一个有权使用的本地 MP4 作为测试包 `assets/sample.mp4`。
 - `tests/device/ThemeChecks.java`：验证十种预览确实不同、文本对比度、卡片选择与取消、应用持久化、重建后待选项以及草稿和搜索保留。
 - `tests/device/FeedChecks.java`：以真实触摸和 MediaPlayer 检查指定条目起播、上下翻页、手势跟随、取消回弹、首尾边界、暂停继续、双击收藏、进度拖动、循环播放、快速换页及坏 URI 后继续浏览。
-- 已在 API 30 和 API 35 专用模拟器上分别通过 26 项功能、71 项主题和 44 项竖滑观看检查，包含真实视频下载、保存和播放。没有连接实体一加 13；ColorOS 后台省电和具体真机解码表现仍待试用。
+- 0.3.1 在 API 30 和 API 35 专用模拟器上分别通过 21 项基本功能和 45 项竖滑观看检查，包含声音按钮缺席、实体音量键调节系统媒体音量、真实播放与上下滑动。0.3.0 已通过相同系统上的 26 项功能和 71 项主题检查；本补丁未修改下载、解析和主题实现。没有连接实体一加 13；ColorOS 后台省电和具体真机解码表现仍待试用。
 
 设备测试会在专用测试应用数据中重置视频库，并向模拟器 Download/DouyinClip 写入测试媒体。只在专用模拟器运行，不用于包含真实用户数据的手机。
 

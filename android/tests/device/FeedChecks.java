@@ -144,7 +144,18 @@ public final class FeedChecks extends Instrumentation {
             waitFor(() -> { for (LibraryStore.Item item : store.all()) if (item.uri.equals(list.get(0).uri)) return item.favorite; return false; }, "Favorite is durably saved to the local video library");
             tap(doubleAt); SystemClock.sleep(70); tap(doubleAt); SystemClock.sleep(360);
             check(find("feed_favorite").getContentDescription().toString().contains("已收藏"), "Repeated double tap keeps favorite enabled rather than toggling it off");
-            tapTag("feed_mute"); check(Boolean.TRUE.equals(field(player, "muted")), "Compact sound action mutes playback");
+            ui(() -> check(find("feed_mute") == null && find("feed_favorite") != null && find("feed_share") != null,
+                    "Side actions contain favorite and share without a sound button"));
+            android.media.AudioManager audio = (android.media.AudioManager)getTargetContext().getSystemService(android.content.Context.AUDIO_SERVICE);
+            int originalVolume = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+            int volumeKey = originalVolume > 0 ? android.view.KeyEvent.KEYCODE_VOLUME_DOWN : android.view.KeyEvent.KEYCODE_VOLUME_UP;
+            try {
+                sendKeyDownUpSync(volumeKey);
+                waitFor(() -> audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) != originalVolume,
+                        "Hardware volume key changes the system media volume during playback");
+            } finally {
+                sendKeyDownUpSync(originalVolume > 0 ? android.view.KeyEvent.KEYCODE_VOLUME_UP : android.view.KeyEvent.KEYCODE_VOLUME_DOWN);
+            }
             final int seekIndex = player.getCurrentIndex();
             AtomicReference<float[]> seek = new AtomicReference<>();
             ui(() -> { View view = find("feed_progress"); int[] at = new int[2]; view.getLocationOnScreen(at); seek.set(new float[]{at[0] + view.getWidth() * .65f, at[1] + view.getHeight() / 2f}); });
