@@ -283,7 +283,6 @@ public final class MainActivity extends Activity {
         if (!containsSelected) queue.add(0, item);
         final String selected = item.uri;
         final String label = tab == 1 ? "我的收藏" : "我的视频";
-        toast("正在打开视频流…");
         mediaWork.execute(() -> {
             try {
                 Intent intent = PlaybackQueue.intent(this, queue, selected, label);
@@ -387,7 +386,7 @@ public final class MainActivity extends Activity {
         page.addView(label("分享链接导入", 17, text, true)); gap(8);
         page.addView(label("可在抖音中复制链接后粘贴，或通过系统分享菜单将文字发送到 DouyinClip。只在你点击“解析并下载”后开始请求。", 14, muted, false)); gap(24);
         page.addView(label("关于 DouyinClip", 17, text, true)); gap(8);
-        page.addView(label("安卓预览版 0.3.1 · Android 10+\n本地解析与保存，使用安卓自带播放器。视频兼容性以系统解码支持为准。", 14, muted, false)); gap(20);
+        page.addView(label("安卓预览版 0.3.2 · Android 10+\n本地解析与保存，使用安卓自带播放器。视频兼容性以系统解码支持为准。", 14, muted, false)); gap(20);
         Button source = button("查看开源手机分支", false); source.setOnClickListener(view -> {
             try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/kuangry/douyinclip/tree/mobile"))); }
             catch (android.content.ActivityNotFoundException missing) { toast("请在浏览器打开 github.com/kuangry/douyinclip/tree/mobile"); }

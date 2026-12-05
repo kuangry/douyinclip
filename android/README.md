@@ -1,6 +1,6 @@
 # Android 原生应用
 
-当前 APK 包名 `com.douyinclip.mobile`，版本 `0.3.1`，最低 Android 10/API 29，目标 Android 15/API 35。使用安卓平台自带的 UI、MediaPlayer、MediaStore 和 Storage Access Framework，没有额外运行库或 JNI `.so`，可在 ARM64 和模拟器架构上使用。
+当前 APK 包名 `com.douyinclip.mobile`，版本 `0.3.2`，最低 Android 10/API 29，目标 Android 15/API 35。使用安卓平台自带的 UI、MediaPlayer、MediaStore 和 Storage Access Framework，没有额外运行库或 JNI `.so`，可在 ARM64 和模拟器架构上使用。
 
 ## 构建
 

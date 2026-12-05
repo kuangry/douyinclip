@@ -1,10 +1,12 @@
 # DouyinClip · Android 手机版
 
-`mobile` 分支用于安卓安装包开发，当前版本为 **0.3.1 预览版**。Windows 桌面版继续保留在 [main 分支](https://github.com/kuangry/douyinclip/tree/main)。
+`mobile` 分支用于安卓安装包开发，当前版本为 **0.3.2 预览版**。Windows 桌面版继续保留在 [main 分支](https://github.com/kuangry/douyinclip/tree/main)。
 
 适用于 Android 10 及以上。APK 仅包含 Java/DEX 和本地资源，不带第三方原生解码库，可安装在一加 13 等 ARM64 手机；不需要 Python 或桌面播放器。
 
-[下载 Android 预览版](https://github.com/kuangry/douyinclip/releases/tag/android-v0.3.1)
+[下载 Android 预览版](https://github.com/kuangry/douyinclip/releases/tag/android-v0.3.2)
+
+0.3.2 移除进入播放时的“正在打开视频流…”提示，点击封面直接进入观看。
 
 ## 已实现
 
