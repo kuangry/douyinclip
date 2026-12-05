@@ -28,8 +28,12 @@ class AppTests(unittest.TestCase):
         self.addCleanup(self.destroy_root)
         self.errors = []
         self.root.report_callback_exception = lambda *error: self.errors.append(error)
+        self.thumbnail_patch = patch.object(app.VideoLibrary, "thumbnail", return_value=None)
+        self.thumbnail_patch.start()
+        self.addCleanup(self.thumbnail_patch.stop)
         with patch.object(app, "_read_settings", return_value={}):
-            self.gui = app.DouyinClipApp(self.root, persist_settings=False)
+            self.gui = app.DouyinClipApp(self.root, persist_settings=False,
+                                       library_dir=Path(self.temp.name) / "catalogue")
         self.gui.folder_var.set(self.temp.name)
         self.gui.share_text.insert("1.0", VID)
         self.root.update()
@@ -39,9 +43,17 @@ class AppTests(unittest.TestCase):
             if self.root.winfo_exists():
                 if hasattr(self, "gui"):
                     self.gui.progress.stop()
-                    for token in (self.gui._poll_after, self.gui._settings_after):
+                    self.gui.gallery.close()
+                    if self.gui.gallery._worker is not None:
+                        self.gui.gallery._worker.join(timeout=3)
+                    for token in (self.gui._poll_after, self.gui._settings_after, self.gui._library_after):
                         if token is not None:
                             self.root.after_cancel(token)
+                    for token in self.root.tk.call("after", "info"):
+                        try:
+                            self.root.after_cancel(token)
+                        except tk.TclError:
+                            pass
                 self.root.destroy()
         except tk.TclError:
             pass
@@ -102,6 +114,11 @@ class AppTests(unittest.TestCase):
         self.assertEqual(float(self.gui.progress["value"]), 100)
         self.assertEqual(str(self.gui.open_video_button.cget("state")), "normal")
         self.assertTrue(self.gui._last_download.is_file())
+        self.assertEqual(self.gui._page, "library")
+        self.run_until(lambda: self.gui.gallery.idle and bool(self.gui.gallery.entries))
+        self.assertEqual(self.gui.gallery.entries[0].title, "离线测试视频")
+        self.assertEqual(self.gui.gallery.entries[0].author, "测试作者")
+        self.assertEqual(self.gui.gallery.entries[0].duration, 12.345)
 
     def test_worker_only_queues_messages_without_calling_tk(self):
         checked_threads = []
@@ -196,6 +213,20 @@ class AppTests(unittest.TestCase):
             time.sleep(0.01)
         else:
             self.fail("root was not destroyed after the worker finished")
+
+    def test_completed_download_is_indexed_without_draining_ui_messages(self):
+        event = threading.Event()
+        with patch.object(app, "Extractor", self.extractor_class()):
+            worker = threading.Thread(target=self.gui._run_job,
+                args=(1, VID, "", self.temp.name, (VID, ""), None, 0.0, True, event))
+            worker.start()
+            worker.join(timeout=2)
+        self.assertFalse(worker.is_alive())
+        entries = self.gui.library.scan(Path(self.temp.name))
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0].title, "离线测试视频")
+        self.assertEqual(entries[0].author, "测试作者")
+        self.assertEqual(entries[0].duration, 12.345)
 
     def test_invalid_cookie_path_does_not_start_worker(self):
         self.gui.cookie_var.set(str(Path(self.temp.name) / "missing.txt"))

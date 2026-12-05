@@ -12,6 +12,7 @@ from pathlib import Path
 import queue
 import re
 import sys
+import tempfile
 import threading
 import time
 import tkinter as tk
@@ -25,6 +26,9 @@ from douyin_core import (
     VideoInfo,
     default_download_dir,
 )
+
+from gallery import GalleryView
+from video_library import VideoLibrary
 
 
 BG = "#F2F5F7"
@@ -150,7 +154,7 @@ def _write_settings(download_dir: str, cookie_file: str) -> bool:
 
 
 class DouyinClipApp:
-    def __init__(self, root: tk.Tk, *, persist_settings: bool = True) -> None:
+    def __init__(self, root: tk.Tk, *, persist_settings: bool = True, library_dir: Path | None = None) -> None:
         self.root = root
         self._persist_settings = persist_settings
         self._messages: queue.Queue[dict[str, Any]] = queue.Queue()
@@ -169,6 +173,11 @@ class DouyinClipApp:
         self._last_input = ""
         self._advanced_open = False
         self._progress_mode = "determinate"
+        self._page = "library"
+        self._library_after: str | None = None
+        self._temporary_library = tempfile.TemporaryDirectory(prefix="douyinclip-library-") if not persist_settings and library_dir is None else None
+        data_dir = Path(self._temporary_library.name) if self._temporary_library else library_dir
+        self.library = VideoLibrary(data_dir=data_dir)
 
         settings = _read_settings()
         try:
@@ -193,8 +202,8 @@ class DouyinClipApp:
                 self.root.iconbitmap(str(icon))
         except (OSError, tk.TclError):
             pass
-        self.root.geometry("860x700")
-        self.root.minsize(800, 650)
+        self.root.geometry("1180x820")
+        self.root.minsize(900, 650)
         self.root.configure(background=BG)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self._configure_styles()
@@ -202,6 +211,11 @@ class DouyinClipApp:
         self.cookie_var.trace_add("write", self._cookie_changed)
         self.folder_var.trace_add("write", self._folder_changed)
         self.root.bind("<Control-Return>", lambda _event: self.start_download())
+        self.root.bind("<Control-f>", self._focus_library_search)
+        self.root.bind("<F5>", lambda _event: self.gallery.refresh())
+        self.show_page("library")
+        self._library_after = self.root.after(100, self._refresh_library)
+
 
     def _configure_styles(self) -> None:
         style = ttk.Style(self.root)
@@ -235,11 +249,92 @@ class DouyinClipApp:
                   fieldbackground=[("disabled", "#F2F5F6")])
         style.configure("Download.Horizontal.TProgressbar", background=TEAL,
                         troughcolor="#E8EFF1", borderwidth=0, thickness=6)
+        style.configure("Shelf.TCombobox", fieldbackground="#1B1D23", foreground="#F4F4F5",
+                        background="#242730", arrowcolor="#F5CF54", bordercolor="#30323B", padding=(8, 7))
+        style.map("Shelf.TCombobox", fieldbackground=[("readonly", "#1B1D23")],
+                  foreground=[("readonly", "#F4F4F5")], selectbackground=[("readonly", "#1B1D23")],
+                  selectforeground=[("readonly", "#F4F4F5")])
+        style.configure("Shelf.Vertical.TScrollbar", background="#343740", troughcolor="#111216",
+                        bordercolor="#111216", arrowcolor="#8B8E9B", arrowsize=11)
         style.configure("Vertical.TScrollbar", background="#D8E1E5", troughcolor=BG,
                         bordercolor=BG, arrowcolor=MUTED, arrowsize=11)
 
     def _build_ui(self) -> None:
-        viewport = ttk.Frame(self.root, style="Page.TFrame")
+        shell = tk.Frame(self.root, bg="#111216")
+        shell.pack(fill="both", expand=True)
+        shell.rowconfigure(0, weight=1)
+        shell.columnconfigure(1, weight=1)
+        sidebar = tk.Frame(shell, bg="#191A20", width=186)
+        sidebar.grid(row=0, column=0, sticky="ns")
+        sidebar.grid_propagate(False)
+        sidebar.columnconfigure(0, weight=1)
+        sidebar.rowconfigure(5, weight=1)
+        brand = tk.Frame(sidebar, bg="#191A20", padx=20, pady=26)
+        brand.grid(row=0, column=0, sticky="ew")
+        tk.Label(brand, text="▣", fg="#F5CF54", bg="#191A20", font=(FONT, 25, "bold")).pack(anchor="w")
+        tk.Label(brand, text="DouyinClip", fg="#F4F4F5", bg="#191A20", font=(FONT, 17, "bold")).pack(anchor="w", pady=(6, 0))
+        tk.Label(brand, text="你的视频收藏夹", fg="#8B8E9B", bg="#191A20", font=(FONT, 9)).pack(anchor="w", pady=(4, 0))
+        self._nav_buttons = {}
+        for row, key, text, callback in (
+            (1, "library", "▦   我的视频", lambda: self.show_page("library")),
+            (2, "favorites", "☆   我的收藏", lambda: self.show_page("favorites")),
+            (3, "download", "↓   下载视频", lambda: self.show_page("download")),
+        ):
+            button = tk.Button(sidebar, text=text, command=callback, anchor="w", padx=17, pady=13,
+                               font=(FONT, 11), bg="#191A20", fg="#A7A9B2", activebackground="#303039",
+                               activeforeground="#F5CF54", relief="flat", borderwidth=0, cursor="hand2")
+            button.grid(row=row, column=0, sticky="ew", padx=12, pady=3)
+            self._nav_buttons[key] = button
+        task_area = tk.Frame(sidebar, bg="#191A20", padx=21, pady=23)
+        task_area.grid(row=4, column=0, sticky="ew")
+        tk.Label(task_area, text="下载动态", bg="#191A20", fg="#737783", font=(FONT, 9)).pack(anchor="w")
+        tk.Label(task_area, textvariable=self.status_var, wraplength=142, justify="left", bg="#191A20",
+                 fg="#A7A9B2", font=(FONT, 9)).pack(anchor="w", pady=(8, 0))
+        bottom = tk.Frame(sidebar, bg="#191A20", padx=21, pady=20)
+        bottom.grid(row=6, column=0, sticky="ew")
+        tk.Label(bottom, text="视频目录", fg="#737783", bg="#191A20", font=(FONT, 9)).pack(anchor="w")
+        tk.Label(bottom, textvariable=self.folder_var, fg="#A7A9B2", bg="#191A20", font=(FONT, 9),
+                 wraplength=145, justify="left").pack(anchor="w", pady=(7, 9))
+        tk.Button(bottom, text="打开目录  ↗", command=self.open_folder, font=(FONT, 9), fg="#F5CF54",
+                  bg="#191A20", activebackground="#303039", activeforeground="#F5CF54", relief="flat",
+                  borderwidth=0, cursor="hand2", padx=0, anchor="w").pack(anchor="w")
+        tk.Label(bottom, text="v1.1.0  ·  本地保存", fg="#656975", bg="#191A20", font=(FONT, 8)).pack(anchor="w", pady=(20, 0))
+        self._pages = tk.Frame(shell, bg="#111216")
+        self._pages.grid(row=0, column=1, sticky="nsew")
+        self._pages.rowconfigure(0, weight=1)
+        self._pages.columnconfigure(0, weight=1)
+        self.download_page = ttk.Frame(self._pages, style="Page.TFrame")
+        self.download_page.grid(row=0, column=0, sticky="nsew")
+        self._build_download_ui()
+        self.gallery = GalleryView(self._pages, library=self.library, folder_var=self.folder_var,
+                                   on_download=lambda: self.show_page("download"),
+                                   on_choose_folder=self.choose_folder, on_open_folder=self.open_folder,
+                                   on_browse=lambda: self.show_page("library"))
+        self.gallery.grid(row=0, column=0, sticky="nsew")
+
+    def show_page(self, page: str) -> None:
+        self._page = page
+        if page == "download":
+            self.download_page.tkraise()
+        else:
+            self.gallery.set_favorites(page == "favorites")
+            self.gallery.tkraise()
+        for key, button in self._nav_buttons.items():
+            button.configure(bg="#343022" if key == page else "#191A20",
+                             fg="#F5CF54" if key == page else "#A7A9B2")
+
+    def _focus_library_search(self, _event=None):
+        self.show_page("library")
+        self.gallery.search_entry.focus_set()
+        return "break"
+
+    def _refresh_library(self):
+        self._library_after = None
+        if not self._closing:
+            self.gallery.refresh()
+
+    def _build_download_ui(self) -> None:
+        viewport = ttk.Frame(self.download_page, style="Page.TFrame")
         viewport.pack(fill="both", expand=True)
         viewport.rowconfigure(0, weight=1)
         viewport.columnconfigure(0, weight=1)
@@ -406,6 +501,8 @@ class DouyinClipApp:
             label.configure(wraplength=max(105, (wrap - 24) // 4))
 
     def _mousewheel(self, event: tk.Event) -> str | None:
+        if not self._closing and self._page != "download":
+            return self.gallery.on_mousewheel(event)
         if self._closing or event.widget is self.share_text:
             return None
         if self.content.winfo_reqheight() > self.canvas.winfo_height():
@@ -435,6 +532,9 @@ class DouyinClipApp:
 
     def _folder_changed(self, *_args: str) -> None:
         self._schedule_settings_save()
+        if self._library_after is not None:
+            self.root.after_cancel(self._library_after)
+        self._library_after = self.root.after(250, self._refresh_library)
 
     def _invalidate_cache(self) -> None:
         self._info = None
@@ -490,6 +590,9 @@ class DouyinClipApp:
             self._input_changed()
 
     def choose_folder(self) -> None:
+        if self._busy:
+            self.gallery.notify("正在下载，请完成或取消当前任务后再切换目录。")
+            return
         selected = filedialog.askdirectory(parent=self.root, title="选择视频保存目录", mustexist=True)
         if selected:
             self.folder_var.set(selected)
@@ -512,9 +615,11 @@ class DouyinClipApp:
             self.advanced_toggle.configure(text="▸ 高级选项 · 可选 Cookie 文件")
 
     def start_download(self) -> None:
+        self.show_page("download")
         self._start(want_download=True)
 
     def start_resolve(self) -> None:
+        self.show_page("download")
         self._start(want_download=False)
 
     def _start(self, *, want_download: bool) -> None:
@@ -613,7 +718,17 @@ class DouyinClipApp:
                 stage = "下载"
                 self._messages.put({"job": job, "type": "phase", "message": "正在准备下载…"})
                 path = extractor.download(info, Path(folder).expanduser())
-                self._messages.put({"job": job, "type": "downloaded", "path": Path(path)})
+                catalogued = False
+                try:
+                    # Commit library metadata from the download worker itself:
+                    # closing the UI after publication must not lose the entry.
+                    self.library.record_download(path, title=info.title, author=info.author,
+                                                 duration=info.duration, video_id=info.video_id)
+                    catalogued = True
+                except (OSError, ValueError, TypeError):
+                    pass
+                self._messages.put({"job": job, "type": "downloaded", "path": Path(path),
+                                    "catalogued": catalogued})
             else:
                 self._messages.put({"job": job, "type": "resolved_only"})
         except Cancelled:
@@ -676,7 +791,18 @@ class DouyinClipApp:
                 self._finish("resolved", "解析完成，可点击“解析并下载”保存视频。")
         elif kind == "downloaded":
             self._last_download = message["path"]
+            if message.get("catalogued"):
+                self.gallery.refresh()
+                self.gallery.notify("下载完成，已加入视频库。点击封面即可播放。")
+            else:
+                info = self._info
+                self.gallery.add_download(self._last_download,
+                                          title=info.title if info else self._last_download.stem,
+                                          author=info.author if info else "",
+                                          duration=info.duration if info else 0,
+                                          video_id=info.video_id if info else "")
             self._finish("downloaded", "已保存：" + _safe_message(self._last_download.name, 240))
+            self.gallery.clear_filters()
         elif kind == "cancelled":
             self._finish("cancelled", "任务已取消，可以重新开始。")
         elif kind == "error":
@@ -799,7 +925,8 @@ class DouyinClipApp:
         extractor = self._extractor
         if extractor is not None:
             extractor.cancel()
-        for after_id in (self._poll_after, self._settings_after):
+        self.gallery.close()
+        for after_id in (self._poll_after, self._settings_after, self._library_after):
             if after_id is not None:
                 try:
                     self.root.after_cancel(after_id)
@@ -814,10 +941,12 @@ class DouyinClipApp:
         """Keep Tk alive until the worker's finally blocks have cleaned up."""
         self._poll_after = None
         worker = self._worker
-        if worker is not None and worker.is_alive():
+        if (worker is not None and worker.is_alive()) or self.gallery.worker_alive:
             self._poll_after = self.root.after(40, self._wait_for_worker)
             return
         self.root.destroy()
+        if self._temporary_library is not None:
+            self._temporary_library.cleanup()
 
 
 def _enable_windows_dpi_awareness() -> None:
@@ -836,18 +965,27 @@ def _enable_windows_dpi_awareness() -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="抖音视频提取桌面工具")
     parser.add_argument("--smoke-test", metavar="图片路径", help="构建界面、尝试截图后自动退出，不启动网络任务")
+    parser.add_argument("--library-folder", metavar="目录", help="指定本次浏览的视频目录")
+    parser.add_argument("--smoke-page", choices=("library", "download"), default="library")
     arguments = parser.parse_args(argv)
     _enable_windows_dpi_awareness()
     root = tk.Tk()
     app = DouyinClipApp(root, persist_settings=not bool(arguments.smoke_test))
+    if arguments.library_folder:
+        app.folder_var.set(str(Path(arguments.library_folder).expanduser()))
+    app.show_page(arguments.smoke_page)
     root.update_idletasks()
     x = max(0, (root.winfo_screenwidth() - root.winfo_width()) // 2)
     y = max(0, (root.winfo_screenheight() - root.winfo_height()) // 2 - 24)
-    root.geometry(f"860x700+{x}+{y}")
+    root.geometry(f"1180x820+{x}+{y}")
     result = 0
     if arguments.smoke_test:
+        started = time.monotonic()
         def capture_and_close() -> None:
             nonlocal result
+            if time.monotonic() - started < 0.8 or (not app.gallery.idle and time.monotonic() - started < 20):
+                root.after(100, capture_and_close)
+                return
             try:
                 root.update_idletasks()
                 root.lift()

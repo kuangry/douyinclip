@@ -15,7 +15,7 @@ class PackageTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         for name in SOURCE_FILES:
             (self.root / name).write_text(f"fixture: {name}", encoding="utf-8")
-        for name in ("assets/app.ico", "licenses/Python-LICENSE.txt"):
+        for name in ("assets/app.ico", "licenses/Python-LICENSE.txt", "licenses/Pillow-LICENSE.txt"):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"fixture")

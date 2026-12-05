@@ -1,31 +1,39 @@
 # 抖音视频提取 · DouyinClip
 
-Windows 中文桌面工具：粘贴抖音分享文字或视频链接，解析并把视频保存到电脑。
+Windows 中文桌面工具：以本地视频封面库为主界面，可搜索、按文件夹浏览及收藏；下载页保留原有抖音分享解析和视频保存功能。
 
-[下载 Windows 版](https://github.com/kuangry/douyinclip/releases/latest) · [查看发行版本](https://github.com/kuangry/douyinclip/releases)
+[下载 Windows 版](https://github.com/kuangry/douyinclip/releases/latest) · [v1.1.0 视频库版](https://github.com/kuangry/douyinclip/releases/tag/v1.1.0)
 
-## 使用
+## 直接使用
 
-1. 从 Release 下载 `DouyinClip-v1.0.0-Windows.zip`，解压后双击「抖音视频提取.exe」，无需安装 Python。
-2. 在抖音的视频分享菜单选择「复制链接」，把整段文字粘贴到输入框。
-3. 选择保存目录，点击「解析并下载」。也可先点「仅解析」查看作者、时长和分辨率。
-4. 完成后点击「打开视频」或「打开目录」。默认位置为当前用户的 `Downloads\抖音视频`。
+1. 从 Release 下载 `DouyinClip-v1.1.0-Windows.zip`，解压后双击「抖音视频提取.exe」。无需安装 Python。
+2. 首次进入「我的视频」封面墙。选择已保存视频的目录，即可按封面浏览并点击播放。
+3. 新下载时点击左侧「下载视频」，粘贴抖音分享内容，选择保存目录后点击「解析并下载」。
+4. 下载完成自动返回视频库。卡片右上角 ☆ 可收藏，左侧「我的收藏」集中查看；默认目录为当前用户的 `Downloads\抖音视频`。
 
-支持短链接、视频页面、`modal_id` 等分享链接和直接输入视频编号，一次处理一个视频。图片作品、直播、私密内容、分段或加密视频暂不支持。
+支持 `v.douyin.com` 短链接、`www.douyin.com/video/编号`、`iesdouyin.com/share/video/编号`、网页 `modal_id` 链接，也可以直接粘贴视频编号。一次处理一个视频。图片作品、直播、私密内容、分段/加密视频不在本版本支持范围内。
 
-下载时原样保存平台返回的文件，不重新编码、不做二次压缩。平台返回的视频通常已经压缩，无法保证等同于作者原片或平台最高码率；清晰度和水印以平台返回为准。
+窗口大小可调整；较小屏幕可以向下滚动。快捷键 Ctrl+Enter 开始下载。取消会中断已建立响应的读取并清理临时文件；若还在 DNS 查询、连接或等待响应头，需要等待当前请求返回或超时。关闭窗口后程序会等待后台清理完成再退出。重名视频自动加编号，不覆盖旧文件。
 
-窗口可调整大小，快捷键 Ctrl+Enter 开始。重名自动编号，不覆盖旧视频。取消会中断已建立响应的读取并清理临时文件；DNS、连接或响应头等待阶段需要等待当前操作返回或超时。关闭窗口后会等待后台清理完成再退出。
+## 视频库主界面
 
-## 登录、Cookie 与网络
+启动后进入「我的视频」封面墙。默认浏览原有的 `Downloads\抖音视频` 目录；「选择视频目录」可改为任意已有视频文件夹，包含其子目录。支持按名称/作者搜索、按文件夹筛选和排序；点封面用系统播放器打开，星标收藏会保存在本机，重启后仍保留。下载成功的视频自动加入列表。缩略图从本地文件提取并缓存在 `%LOCALAPPDATA%\DouyinClip\thumbnails`，不需要再次下载或转码；Windows 优先使用系统视频缩略图，若本机已有 FFmpeg 可作为备用。取不到封面的文件仍能从卡片打开播放。目录扫描不会复制、移动或删除原视频。
 
-公开分享接口优先，分享页面和开源 yt-dlp 作为备用。平台要求登录或验证时，可在浏览器中自行完成，再在「高级选项」选择导出的 Netscape Cookie 文件。这是可选功能：程序不会自动读取浏览器 Cookie，也不要求账号密码，仅记住所选文件的路径，不修改原导出文件。
+左侧「下载视频」打开原解析/下载界面；主界面右上角也有快速下载入口。快捷键 Ctrl+Enter 仍可开始下载，Ctrl+F 搜索，F5 刷新视频列表。
 
-本地解析和下载，不使用第三方在线解析服务。沿用当前环境的网络代理，兼容 FlClash/Clash TUN 的 Fake-IP DNS。平台接口可能变化，部分浏览器可见的视频仍可能无法提取。
+下载的视频按平台返回的文件原样保存，不重新编码或二次压缩；不能保证等同于作者原片或平台最高码率。
+
+## 登录与验证
+
+普通公开视频优先通过抖音公开分享接口解析。如果未返回信息，会尝试分享页面和开源 yt-dlp。
+
+如果错误提示需要 Cookie，可以自行在浏览器中登录/完成验证，并导出 Netscape 格式的 `cookies.txt`，在「高级选项」选择这个文件后重试。这是可选功能；程序不会自动读取浏览器 Cookie，也不会要求账号密码。不要把 Cookie 文件发给他人。本程序只记录你选择的文件路径，不把 Cookie 内容写入配置和日志，也不会修改原始导出文件。
+
+全部提取和下载在本机完成，只访问抖音及其返回的视频分发地址，不使用第三方在线解析服务。平台接口可能调整；某些链接即使在浏览器中可见，也可能无法由本工具提取。网络代理会沿用当前环境的设置。兼容 FlClash/Clash TUN 的 Fake-IP DNS（域名解析到 `198.18.0.0/15`）；仍拒绝直接填写的私网或 Fake-IP 地址。
 
 ## 从源码运行
 
-需要 Windows、Python 3.11+ 和带 Tkinter 的标准 Python 发行版。在仓库根目录执行：
+需要 Windows、带 Tkinter 的 Python 3.11+。在仓库根目录执行以下命令安装依赖。封面显示使用 Pillow，发行版已内置，无需另装；视频帧优先由 Windows Shell 提取。
 
 ```powershell
 python -m venv .venv
@@ -33,30 +41,36 @@ python -m venv .venv
 .\.venv\Scripts\python.exe app.py
 ```
 
-创建环境后也可双击 `启动源码版.cmd`。虚拟环境不随仓库和发行包分发。
+请先在仓库根目录执行以上命令创建 `.venv`，然后可双击同目录中的 `启动源码版.cmd`。虚拟环境不随发行包分发。
 
-运行全部回归测试：
+当前共 88 项回归，87 项通过，1 项因本机符号链接权限不足跳过。覆盖界面导航、下载自动入库、收藏持久化、搜索筛选、封面缓存、目录别名与跨进程索引保存，以及既有解析下载行为。
+
+运行离线回归检查：
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s . -p "test_*.py" -v
 ```
 
-当前 54 项测试覆盖链接、元数据、文件保存、网络取消、代理 DNS、真实 Tk 任务流程和打包。网络回归使用本地 HTTP 服务器与模拟 DNS；另已在 FlClash TUN 环境实测公开视频解析和下载。
-
-## 构建 Windows 发行包
-
-在干净虚拟环境内执行，避免意外捆绑其他可选依赖：
+打包（在干净虚拟环境内执行，避免捆绑额外的 yt-dlp 可选依赖）：
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
-.\.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onefile --windowed --name 抖音视频提取 --icon assets/app.ico --add-data "assets;assets" --add-data "licenses;licenses" --exclude-module PIL app.py
+.\.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onefile --windowed --name 抖音视频提取 --icon assets/app.ico --add-data "assets;assets" --add-data "licenses;licenses" app.py
 .\.venv\Scripts\python.exe package_release.py
 ```
 
-生成 `发布版` 目录、`抖音视频提取_Windows.zip` 及 `.zip.sha256`。逐文件清单为发行目录中的 `SHA256.txt`。发布脚本拒绝早于当前主程序源码的旧可执行文件。
+生成的 `发布版` 目录和 `抖音视频提取_Windows.zip` 包含程序、源码与许可证；目录内 `SHA256.txt` 校验各文件，压缩包旁的 `.zip.sha256` 校验整个压缩包。发布脚本拒绝早于当前主程序源码的旧可执行文件。
 
-## 许可证与来源
+## 开源来源与实现说明
 
-项目采用 [MIT](LICENSE) 许可证。抖音解析流程参考 [parse-video-py](https://github.com/wujunwei928/parse-video-py) 的公开详情接口和分享页面备用流程，参考修订为 `b9f135f043a08067ace7f3798810ed91da5042bc`；备用解析器为 [yt-dlp](https://github.com/yt-dlp/yt-dlp) 2026.11.23。
+- 参考项目：wujunwei928/parse-video-py，MIT 许可证。参考其抖音 `slidesinfo` 接口优先、分享页 `_ROUTER_DATA` 备用的流程；这里用 Python 标准库独立实现单视频下载，没有照搬整个项目。
+  - 项目：https://github.com/wujunwei928/parse-video-py
+  - 参考文件固定版本：https://github.com/wujunwei928/parse-video-py/blob/b9f135f043a08067ace7f3798810ed91da5042bc/src/parse_video_py/parser/douyin.py
+- 可选备用解析器：yt-dlp 2026.11.23，使用 PyPI 的基础 wheel 和 Python API，没有捆绑其官方独立可执行文件。源码许可证 Unlicense。
+  - 项目：https://github.com/yt-dlp/yt-dlp
+- 桌面界面、文件保存、取消、校验及测试在本项目中实现。不会通过修改视频地址来承诺去水印；保存接口提供的视频，实际清晰度和水印以平台返回为准。
+- 详细第三方声明和许可证见 `THIRD_PARTY_NOTICES.md` 与 `licenses/`。
 
-完整声明和原文见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 [licenses/](licenses/)。请仅保存拥有权利或获得授权的视频，尊重原作者署名及适用规则。
+本项目为本地视频库生成缩略图并缓存，不重新下载或编码媒体；Windows Shell 提取失败时仅在系统已安装 FFmpeg 的情况下尝试备用。
+
+请仅保存拥有权利或获得授权的视频，尊重原作者署名及适用规则。

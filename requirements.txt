@@ -1,2 +1,4 @@
-# Optional fallback; the primary extractor uses only the Python standard library.
+# Local thumbnail display; Windows Shell extracts video frames.
+Pillow==13.0.0
+# Optional network fallback; primary extraction uses the standard library.
 yt-dlp==2026.11.23

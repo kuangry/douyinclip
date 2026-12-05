@@ -34,6 +34,7 @@ shutil.copy2(python_license, LICENSES / "Python-LICENSE.txt")
 for distribution, target_name, suffixes in (
     ("yt-dlp", "yt-dlp-LICENSE.txt", ("/LICENSE", "/LICENSE.txt")),
     ("pyinstaller", "PyInstaller-COPYING.txt", ("/COPYING.txt",)),
+    ("Pillow", "Pillow-LICENSE.txt", ("/LICENSE", "/LICENSE.txt")),
 ):
     dist = metadata.distribution(distribution)
     choices = [file for file in (dist.files or ()) if str(file).replace("\\", "/").endswith(suffixes)]

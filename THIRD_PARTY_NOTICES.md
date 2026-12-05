@@ -21,6 +21,15 @@ postprocessing dependency or FFmpeg binary is included by this project.
 Project: https://github.com/yt-dlp/yt-dlp
 License: Unlicense; licenses/yt-dlp-LICENSE.txt
 
+## Local video library and thumbnails
+
+The video library scans user-selected local folders without copying, moving or
+modifying media. Video frames are requested from Windows Shell using its
+thumbnail-only API. Pillow 13.0.0 is included to resize and display those frames;
+its original license is provided in licenses/Pillow-LICENSE.txt. If FFmpeg is
+already installed by the user, it may be used as a fallback; no FFmpeg binary,
+codec, or external thumbnail service is included.
+
 ## Desktop runtime and build tools
 
 The Windows executable bundles CPython 3.12 and its Tcl/Tk runtime. Original
@@ -32,9 +41,11 @@ PyInstaller 6.22.3 is a build tool. Its bootloader is covered by the PyInstaller
 license with the bootloader exception; the generated application is not thereby
 required to use the GPL. See licenses/PyInstaller-COPYING.txt.
 
-Pillow 13.0.0 is used only to generate the icon and inspect the source interface;
-PIL is explicitly excluded from the executable. Other build-only dependencies
-are not intentionally packaged as runtime libraries.
+Pillow 13.0.0 is a runtime dependency used to resize and display locally extracted
+video thumbnails, and is included in the executable. Its original license is
+included as licenses/Pillow-LICENSE.txt. Thumbnail frames are extracted through
+Windows Shell; FFmpeg is optional when already available and is not redistributed.
+Other build-only dependencies are not intentionally packaged as runtime libraries.
 
 Project links:
 - https://www.python.org/
