@@ -31,16 +31,18 @@ from gallery import GalleryView
 from video_library import VideoLibrary
 
 
-BG = "#F2F5F7"
-CARD = "#FFFFFF"
-INK = "#20343D"
-MUTED = "#72828C"
-TEAL = "#126A70"
-TEAL_DARK = "#0C5358"
-LINE = "#DFE7EB"
-ERROR = "#B43D3D"
-GREEN = "#19744F"
-FONT = "Microsoft YaHei UI"
+from ui_theme import (
+    ACCENT, ACCENT_HOVER, BG, ERROR, FIELD, FONT, HOVER, LINE, MUTED,
+    SECONDARY, SELECT, SIDEBAR, SUCCESS, SURFACE, TEXT, VERSION,
+    Button, Panel, font, icon_photo,
+)
+
+# Keep the semantic aliases used by download status handling.
+CARD = SURFACE
+INK = TEXT
+TEAL = ACCENT
+TEAL_DARK = ACCENT_HOVER
+GREEN = SUCCESS
 CACHE_TTL_SECONDS = 120.0
 
 
@@ -202,8 +204,8 @@ class DouyinClipApp:
                 self.root.iconbitmap(str(icon))
         except (OSError, tk.TclError):
             pass
-        self.root.geometry("1180x820")
-        self.root.minsize(900, 650)
+        self.root.geometry("1200x820")
+        self.root.minsize(960, 660)
         self.root.configure(background=BG)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.bind("<Map>", lambda event: _style_windows_titlebar(self.root.winfo_id())
@@ -222,86 +224,120 @@ class DouyinClipApp:
     def _configure_styles(self) -> None:
         style = ttk.Style(self.root)
         style.theme_use("clam")
-        style.configure(".", font=(FONT, 10))
+        style.configure(".", font=font(), background=BG, foreground=TEXT)
         style.configure("Page.TFrame", background=BG)
-        style.configure("Card.TFrame", background=CARD)
-        style.configure("Page.TLabel", background=BG, foreground=MUTED, font=(FONT, 9))
-        style.configure("Title.TLabel", background=BG, foreground=INK, font=(FONT, 22, "bold"))
-        style.configure("Subtitle.TLabel", background=BG, foreground=MUTED, font=(FONT, 10))
-        style.configure("Card.TLabel", background=CARD, foreground=INK, font=(FONT, 10))
-        style.configure("CardTitle.TLabel", background=CARD, foreground=INK, font=(FONT, 11, "bold"))
-        style.configure("Hint.TLabel", background=CARD, foreground=MUTED, font=(FONT, 9))
-        style.configure("Meta.TLabel", background=CARD, foreground=INK, font=(FONT, 10))
-        style.configure("State.TLabel", background=CARD, foreground=MUTED, font=(FONT, 9))
-        style.configure("TButton", font=(FONT, 10), padding=(12, 7), background=CARD,
-                        foreground=INK, bordercolor=LINE, focuscolor=TEAL, relief="flat")
-        style.map("TButton", background=[("active", "#EDF4F5"), ("disabled", "#F1F3F4")],
-                  foreground=[("disabled", "#A3ADB3")], bordercolor=[("active", "#B5CFD2")])
-        style.configure("Primary.TButton", font=(FONT, 11, "bold"), padding=(24, 10),
-                        background=TEAL, foreground=CARD, bordercolor=TEAL, focuscolor="#8AC0C3")
-        style.map("Primary.TButton", background=[("disabled", "#9BBABF"), ("active", TEAL_DARK)],
-                  foreground=[("disabled", "#F6F9FA")], bordercolor=[("active", TEAL_DARK)])
-        style.configure("Small.TButton", padding=(10, 4), font=(FONT, 9))
-        style.configure("Link.TButton", padding=(2, 5), background=BG, foreground=TEAL,
-                        borderwidth=0, bordercolor=BG, focuscolor=BG)
-        style.map("Link.TButton", background=[("active", BG)], foreground=[("active", TEAL_DARK)])
-        style.configure("TEntry", padding=(8, 7), fieldbackground="#FAFCFD", foreground=INK,
-                        bordercolor=LINE, lightcolor=LINE, darkcolor=LINE, insertcolor=INK)
-        style.map("TEntry", bordercolor=[("focus", TEAL)],
-                  fieldbackground=[("disabled", "#F2F5F6")])
-        style.configure("Download.Horizontal.TProgressbar", background=TEAL,
-                        troughcolor="#E8EFF1", borderwidth=0, thickness=6)
-        style.configure("Shelf.TCombobox", fieldbackground="#1B1D23", foreground="#F4F4F5",
-                        background="#242730", arrowcolor="#F5CF54", bordercolor="#30323B", padding=(8, 7))
-        style.map("Shelf.TCombobox", fieldbackground=[("readonly", "#1B1D23")],
-                  foreground=[("readonly", "#F4F4F5")], selectbackground=[("readonly", "#1B1D23")],
-                  selectforeground=[("readonly", "#F4F4F5")])
-        style.configure("Shelf.Vertical.TScrollbar", background="#343740", troughcolor="#111216",
-                        bordercolor="#111216", arrowcolor="#8B8E9B", arrowsize=11)
-        style.configure("Vertical.TScrollbar", background="#D8E1E5", troughcolor=BG,
-                        bordercolor=BG, arrowcolor=MUTED, arrowsize=11)
+        style.configure("Card.TFrame", background=SURFACE)
+        for name, background, foreground, size, weight in (
+            ("Page", BG, MUTED, 9, "normal"),
+            ("Title", BG, TEXT, 20, "bold"),
+            ("Subtitle", BG, SECONDARY, 10, "normal"),
+            ("Card", SURFACE, TEXT, 10, "normal"),
+            ("CardTitle", SURFACE, TEXT, 11, "bold"),
+            ("Hint", SURFACE, MUTED, 9, "normal"),
+            ("Meta", SURFACE, TEXT, 10, "normal"),
+            ("State", SURFACE, SECONDARY, 9, "normal"),
+        ):
+            style.configure(f"{name}.TLabel", background=background, foreground=foreground,
+                            font=font(size, weight))
+        style.configure("TButton", font=font(), padding=(12, 7), background=SURFACE,
+                        foreground=TEXT, bordercolor=LINE, focuscolor=ACCENT, relief="flat")
+        style.map("TButton", background=[("active", HOVER), ("disabled", FIELD)],
+                  foreground=[("disabled", MUTED)], bordercolor=[("active", ACCENT)])
+        style.configure("TEntry", padding=(10, 9), fieldbackground=FIELD, foreground=TEXT,
+                        bordercolor=LINE, lightcolor=LINE, darkcolor=LINE, insertcolor=TEXT)
+        style.map("TEntry", bordercolor=[("focus", ACCENT)],
+                  fieldbackground=[("disabled", SURFACE)], foreground=[("disabled", MUTED)])
+        self._progress_track = tk.PhotoImage(master=self.root, width=1, height=5)
+        self._progress_track.put(LINE, to=(0, 0, 1, 5))
+        self._progress_fill = tk.PhotoImage(master=self.root, width=1, height=5)
+        self._progress_fill.put(ACCENT, to=(0, 0, 1, 5))
+        style.element_create("Mint.Progressbar.trough", "image", self._progress_track, border=0, sticky="nswe")
+        style.element_create("Mint.Progressbar.pbar", "image", self._progress_fill, border=0, sticky="nswe")
+        style.layout("Download.Horizontal.TProgressbar", [
+            ("Mint.Progressbar.trough", {"sticky": "nswe", "children": [
+                ("Mint.Progressbar.pbar", {"side": "left", "sticky": "ns"}),
+            ]}),
+        ])
+        style.configure("Download.Horizontal.TProgressbar", background=ACCENT,
+                        troughcolor=LINE, borderwidth=0, thickness=5)
+        style.configure("Shelf.TCombobox", fieldbackground=FIELD, foreground=TEXT,
+                        background=SURFACE, arrowcolor=SECONDARY, bordercolor=LINE, padding=(8, 7))
+        style.map("Shelf.TCombobox", fieldbackground=[("readonly", FIELD)],
+                  foreground=[("readonly", TEXT)], selectbackground=[("readonly", FIELD)],
+                  selectforeground=[("readonly", TEXT)])
+        self._scroll_thumb = tk.PhotoImage(master=self.root, width=6, height=28)
+        self._scroll_thumb.put(LINE, to=(0, 0, 6, 28))
+        style.element_create("Mint.Vertical.Scrollbar.thumb", "image", self._scroll_thumb,
+                             border=0, sticky="nswe")
+        for name in ("Shelf.Vertical.TScrollbar", "Vertical.TScrollbar"):
+            style.layout(name, [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
+                ("Mint.Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"}),
+            ]})])
+            style.configure(name, background=LINE, troughcolor=BG, bordercolor=BG,
+                            lightcolor=LINE, darkcolor=LINE, borderwidth=0,
+                            arrowcolor=MUTED, arrowsize=0, relief="flat", width=8)
+            style.map(name, background=[("active", HOVER), ("pressed", SECONDARY)])
+        self.root.option_add("*TCombobox*Listbox.background", FIELD)
+        self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", SELECT)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", ACCENT)
 
     def _build_ui(self) -> None:
-        shell = tk.Frame(self.root, bg="#111216")
+        shell = tk.Frame(self.root, bg=BG)
         shell.pack(fill="both", expand=True)
         shell.rowconfigure(0, weight=1)
         shell.columnconfigure(1, weight=1)
-        sidebar = tk.Frame(shell, bg="#191A20", width=186)
-        sidebar.grid(row=0, column=0, sticky="ns")
-        sidebar.grid_propagate(False)
-        sidebar.columnconfigure(0, weight=1)
-        sidebar.rowconfigure(5, weight=1)
-        brand = tk.Frame(sidebar, bg="#191A20", padx=20, pady=26)
-        brand.grid(row=0, column=0, sticky="ew")
-        tk.Label(brand, text="▣", fg="#F5CF54", bg="#191A20", font=(FONT, 25, "bold")).pack(anchor="w")
-        tk.Label(brand, text="DouyinClip", fg="#F4F4F5", bg="#191A20", font=(FONT, 17, "bold")).pack(anchor="w", pady=(6, 0))
-        tk.Label(brand, text="你的视频收藏夹", fg="#8B8E9B", bg="#191A20", font=(FONT, 9)).pack(anchor="w", pady=(4, 0))
+        self.sidebar = tk.Frame(shell, bg=SIDEBAR, width=196)
+        self.sidebar.grid(row=0, column=0, sticky="ns")
+        self.sidebar.grid_propagate(False)
+        self.sidebar.columnconfigure(0, weight=1)
+        self.sidebar.rowconfigure(5, weight=1)
+        brand = tk.Frame(self.sidebar, bg=SIDEBAR)
+        brand.grid(row=0, column=0, sticky="ew", padx=20, pady=(30, 28))
+        brandline = tk.Frame(brand, bg=SIDEBAR)
+        brandline.pack(anchor="w")
+        self._brand_icon = icon_photo(self.root, "logo", 28, ACCENT)
+        tk.Label(brandline, image=self._brand_icon, bg=SIDEBAR).pack(side="left")
+        tk.Label(brandline, text="DouyinClip", fg=TEXT, bg=SIDEBAR,
+                 font=font(12, "bold")).pack(side="left", padx=(8, 0))
+        tk.Label(brand, text="留住喜欢的每一刻", fg=MUTED, bg=SIDEBAR,
+                 font=font(8)).pack(anchor="w", pady=(9, 0))
         self._nav_buttons = {}
-        for row, key, text, callback in (
-            (1, "library", "▦   我的视频", lambda: self.show_page("library")),
-            (2, "favorites", "☆   我的收藏", lambda: self.show_page("favorites")),
-            (3, "download", "↓   下载视频", lambda: self.show_page("download")),
+        for row, key, text, icon in (
+            (1, "library", "我的视频", "grid"),
+            (2, "favorites", "我的收藏", "star"),
+            (3, "download", "下载视频", "download"),
         ):
-            button = tk.Button(sidebar, text=text, command=callback, anchor="w", padx=17, pady=13,
-                               font=(FONT, 11), bg="#191A20", fg="#A7A9B2", activebackground="#303039",
-                               activeforeground="#F5CF54", relief="flat", borderwidth=0, cursor="hand2")
-            button.grid(row=row, column=0, sticky="ew", padx=12, pady=3)
+            button = Button(self.sidebar, text=text, icon=icon, variant="nav", width=168,
+                            height=40, background=SIDEBAR,
+                            command=lambda page=key: self.show_page(page))
+            button.grid(row=row, column=0, sticky="ew", padx=14, pady=3)
             self._nav_buttons[key] = button
-        task_area = tk.Frame(sidebar, bg="#191A20", padx=21, pady=23)
-        task_area.grid(row=4, column=0, sticky="ew")
-        tk.Label(task_area, text="下载动态", bg="#191A20", fg="#737783", font=(FONT, 9)).pack(anchor="w")
-        tk.Label(task_area, textvariable=self.status_var, wraplength=142, justify="left", bg="#191A20",
-                 fg="#A7A9B2", font=(FONT, 9)).pack(anchor="w", pady=(8, 0))
-        bottom = tk.Frame(sidebar, bg="#191A20", padx=21, pady=20)
-        bottom.grid(row=6, column=0, sticky="ew")
-        tk.Label(bottom, text="视频目录", fg="#737783", bg="#191A20", font=(FONT, 9)).pack(anchor="w")
-        tk.Label(bottom, textvariable=self.folder_var, fg="#A7A9B2", bg="#191A20", font=(FONT, 9),
-                 wraplength=145, justify="left").pack(anchor="w", pady=(7, 9))
-        tk.Button(bottom, text="打开目录  ↗", command=self.open_folder, font=(FONT, 9), fg="#F5CF54",
-                  bg="#191A20", activebackground="#303039", activeforeground="#F5CF54", relief="flat",
-                  borderwidth=0, cursor="hand2", padx=0, anchor="w").pack(anchor="w")
-        tk.Label(bottom, text="v1.1.1  ·  本地保存", fg="#656975", bg="#191A20", font=(FONT, 8)).pack(anchor="w", pady=(20, 0))
-        self._pages = tk.Frame(shell, bg="#111216")
+        task_area = tk.Frame(self.sidebar, bg=SIDEBAR)
+        task_area.grid(row=4, column=0, sticky="ew", padx=23, pady=(30, 12))
+        tk.Frame(task_area, height=1, bg=LINE).pack(fill="x", pady=(0, 20))
+        tk.Label(task_area, text="下载动态", bg=SIDEBAR, fg=MUTED, font=font(8)).pack(anchor="w")
+        self.sidebar_status_var = tk.StringVar(self.root, "准备就绪")
+        tk.Label(task_area, textvariable=self.sidebar_status_var, wraplength=145, justify="left",
+                 bg=SIDEBAR, fg=SECONDARY, font=font(9)).pack(anchor="w", pady=(8, 0))
+        self.status_var.trace_add("write", self._sidebar_status_changed)
+        bottom = tk.Frame(self.sidebar, bg=SIDEBAR)
+        bottom.grid(row=6, column=0, sticky="ew", padx=14, pady=(12, 19))
+        directory = Panel(bottom, background=SIDEBAR, fill=SURFACE, radius=12, padding=12)
+        directory.pack(fill="x")
+        directory.body.columnconfigure(0, weight=1)
+        tk.Label(directory.body, text="保存位置", fg=MUTED, bg=SURFACE, font=font(8)).grid(
+            row=0, column=0, sticky="w")
+        self.folder_name_var = tk.StringVar(self.root)
+        self._update_folder_name()
+        tk.Label(directory.body, textvariable=self.folder_name_var, fg=TEXT, bg=SURFACE,
+                 font=font(9), anchor="w", width=15).grid(row=1, column=0, sticky="ew", pady=(7, 9))
+        Button(directory.body, text="打开文件夹", icon="folder", variant="ghost", height=32,
+               command=self.open_folder, background=SURFACE).grid(row=2, column=0, sticky="w")
+        tk.Label(bottom, text=f"v{VERSION}  ·  本地收藏", fg=MUTED, bg=SIDEBAR,
+                 font=font(8)).pack(anchor="w", padx=9, pady=(16, 0))
+        tk.Frame(shell, bg=LINE, width=1).grid(row=0, column=0, sticky="nse")
+        self._pages = tk.Frame(shell, bg=BG)
         self._pages.grid(row=0, column=1, sticky="nsew")
         self._pages.rowconfigure(0, weight=1)
         self._pages.columnconfigure(0, weight=1)
@@ -314,6 +350,23 @@ class DouyinClipApp:
                                    on_browse=lambda: self.show_page("library"))
         self.gallery.grid(row=0, column=0, sticky="nsew")
 
+    def _sidebar_status_changed(self, *_args: str) -> None:
+        if self._closing:
+            return
+        message = self.status_var.get()
+        if self._busy:
+            message = "任务进行中，请稍候" if not self._cancel_event or not self._cancel_event.is_set() else "正在取消任务"
+        elif self._last_download is not None:
+            message = "已保存到视频库"
+        elif len(message) > 30:
+            message = "查看下载页了解详情"
+        self.sidebar_status_var.set(message)
+
+    def _update_folder_name(self) -> None:
+        value = self.folder_var.get().strip().rstrip("/\\")
+        name = Path(value).name if value else "未选择目录"
+        self.folder_name_var.set(name if len(name) <= 17 else name[:15] + "…")
+
     def show_page(self, page: str) -> None:
         self._page = page
         if page == "download":
@@ -322,8 +375,7 @@ class DouyinClipApp:
             self.gallery.set_favorites(page == "favorites")
             self.gallery.tkraise()
         for key, button in self._nav_buttons.items():
-            button.configure(bg="#343022" if key == page else "#191A20",
-                             fg="#F5CF54" if key == page else "#A7A9B2")
+            button.set_selected(key == page)
 
     def _focus_library_search(self, _event=None):
         self.show_page("library")
@@ -345,7 +397,7 @@ class DouyinClipApp:
         scrollbar = ttk.Scrollbar(viewport, orient="vertical", command=self.canvas.yview)
         scrollbar.grid(row=0, column=1, sticky="ns")
         self.canvas.configure(yscrollcommand=scrollbar.set)
-        self.content = ttk.Frame(self.canvas, padding=(24, 18, 24, 16), style="Page.TFrame")
+        self.content = ttk.Frame(self.canvas, padding=(34, 30, 34, 18), style="Page.TFrame")
         self.content.columnconfigure(0, weight=1)
         self._content_window = self.canvas.create_window((0, 0), window=self.content, anchor="nw")
         self.content.bind("<Configure>", self._content_resized)
@@ -353,82 +405,92 @@ class DouyinClipApp:
         self.root.bind_all("<MouseWheel>", self._mousewheel, add="+")
 
         header = ttk.Frame(self.content, style="Page.TFrame")
-        header.grid(row=0, column=0, sticky="ew", pady=(0, 16))
-        ttk.Label(header, text="抖音视频提取", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(header, text="粘贴分享文字，保存视频到电脑", style="Subtitle.TLabel").pack(anchor="w", pady=(3, 0))
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 20))
+        ttk.Label(header, text="下载视频", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(header, text="把喜欢的视频，留在自己的收藏馆。", style="Subtitle.TLabel").pack(
+            anchor="w", pady=(7, 0))
 
         input_card = self._card(1)
         input_card.columnconfigure(0, weight=1)
         input_header = ttk.Frame(input_card, style="Card.TFrame")
-        input_header.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        ttk.Label(input_header, text="分享内容", style="CardTitle.TLabel").pack(side="left")
-        self.clear_button = ttk.Button(input_header, text="清空", style="Small.TButton", command=self.clear_input)
+        input_header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        ttk.Label(input_header, text="添加分享链接", style="CardTitle.TLabel").pack(side="left")
+        self.clear_button = Button(input_header, text="清空", command=self.clear_input,
+                                   variant="ghost", height=32, background=SURFACE)
         self.clear_button.pack(side="right")
-        self.paste_button = ttk.Button(input_header, text="粘贴", style="Small.TButton", command=self.paste_input)
+        self.paste_button = Button(input_header, text="粘贴", icon="clipboard", command=self.paste_input,
+                                   height=32, background=SURFACE)
         self.paste_button.pack(side="right", padx=(0, 6))
 
-        text_border = tk.Frame(input_card, background="#F8FAFB", highlightbackground=LINE,
-                               highlightcolor=TEAL, highlightthickness=1)
+        text_border = tk.Frame(input_card, background=FIELD, highlightbackground=LINE,
+                               highlightcolor=ACCENT, highlightthickness=1)
         text_border.grid(row=1, column=0, sticky="ew")
         text_border.columnconfigure(0, weight=1)
         self.share_text = tk.Text(
-            text_border, height=3, wrap="word", font=(FONT, 10), foreground=INK,
-            background="#F8FAFB", insertbackground=TEAL, selectbackground="#CCE5E6",
-            relief="flat", borderwidth=0, padx=10, pady=8, undo=True,
+            text_border, height=3, wrap="word", font=font(), foreground=TEXT,
+            background=FIELD, insertbackground=ACCENT, selectbackground=SELECT,
+            selectforeground=TEXT, relief="flat", borderwidth=0, padx=12, pady=12, undo=True,
         )
         self.share_text.grid(row=0, column=0, sticky="nsew")
         text_scroll = ttk.Scrollbar(text_border, orient="vertical", command=self.share_text.yview)
         text_scroll.grid(row=0, column=1, sticky="ns")
         self.share_text.configure(yscrollcommand=text_scroll.set)
         self.placeholder = tk.Label(
-            text_border, text="在这里粘贴抖音分享文字或视频链接…", font=(FONT, 10),
-            foreground="#97A3AA", background="#F8FAFB", cursor="xterm", anchor="w",
+            text_border, text="粘贴抖音视频链接，或包含链接的分享文案", font=font(),
+            foreground=MUTED, background=FIELD, cursor="xterm", anchor="w",
         )
-        self.placeholder.place(x=11, y=9)
+        self.placeholder.place(x=13, y=13)
         self.placeholder.bind("<Button-1>", lambda _event: self.share_text.focus_set())
         self.share_text.bind("<<Modified>>", self._input_changed)
         self.share_text.bind("<FocusIn>", lambda _event: self._update_placeholder())
         self.share_text.bind("<FocusOut>", lambda _event: self._update_placeholder())
-        ttk.Label(input_card, text="每次支持一个视频 · 可直接粘贴完整分享文案", style="Hint.TLabel").grid(
-            row=2, column=0, sticky="w", pady=(6, 10)
-        )
+        ttk.Label(input_card, text="每次添加一个视频，完整分享文案也可以。", style="Hint.TLabel").grid(
+            row=2, column=0, sticky="w", pady=(8, 14))
 
         directory = ttk.Frame(input_card, style="Card.TFrame")
         directory.grid(row=3, column=0, sticky="ew")
-        directory.columnconfigure(1, weight=1)
-        ttk.Label(directory, text="保存目录", style="Card.TLabel").grid(row=0, column=0, padx=(0, 12))
-        self.folder_entry = ttk.Entry(directory, textvariable=self.folder_var, font=(FONT, 10))
-        self.folder_entry.grid(row=0, column=1, sticky="ew")
-        self.folder_button = ttk.Button(directory, text="选择", command=self.choose_folder)
-        self.folder_button.grid(row=0, column=2, padx=(8, 6))
-        self.open_folder_button = ttk.Button(directory, text="打开目录", command=self.open_folder)
-        self.open_folder_button.grid(row=0, column=3)
+        directory.columnconfigure(0, weight=1)
+        ttk.Label(directory, text="保存位置", style="Hint.TLabel").grid(
+            row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
+        self.folder_entry = ttk.Entry(directory, textvariable=self.folder_var, font=font())
+        self.folder_entry.grid(row=1, column=0, sticky="ew")
+        self.folder_button = Button(directory, text="更改", icon="folder", command=self.choose_folder,
+                                    height=38, background=SURFACE)
+        self.folder_button.grid(row=1, column=1, padx=(8, 6))
+        self.open_folder_button = Button(directory, icon="external", variant="icon", width=38,
+                                         height=38, command=self.open_folder, background=SURFACE)
+        self.open_folder_button.grid(row=1, column=2)
 
-        actions = ttk.Frame(self.content, style="Page.TFrame")
-        actions.grid(row=2, column=0, sticky="ew", pady=(0, 12))
-        self.download_button = ttk.Button(actions, text="解析并下载", style="Primary.TButton", command=self.start_download)
+        actions = ttk.Frame(input_card, style="Card.TFrame")
+        actions.grid(row=4, column=0, sticky="ew", pady=(16, 0))
+        self.download_button = Button(actions, text="解析并下载", icon="download", variant="primary",
+                                      width=152, height=42, command=self.start_download, background=SURFACE)
         self.download_button.pack(side="left")
-        self.resolve_button = ttk.Button(actions, text="仅解析", command=self.start_resolve)
-        self.resolve_button.pack(side="left", padx=(10, 8))
-        self.cancel_button = ttk.Button(actions, text="取消", command=self.cancel, state="disabled")
+        self.resolve_button = Button(actions, text="仅解析", height=42, command=self.start_resolve,
+                                     background=SURFACE)
+        self.resolve_button.pack(side="left", padx=(10, 6))
+        self.cancel_button = Button(actions, text="取消", height=42, command=self.cancel,
+                                    variant="ghost", background=SURFACE)
+        self.cancel_button.configure(state="disabled")
         self.cancel_button.pack(side="left")
-        ttk.Label(actions, text="Ctrl + Enter 开始", style="Page.TLabel").pack(side="right")
+        ttk.Label(actions, text="Ctrl + Enter 开始", style="Hint.TLabel").pack(side="right")
 
-        result = self._card(3)
+        result = self._card(2)
         result.columnconfigure(0, weight=1)
         result_header = ttk.Frame(result, style="Card.TFrame")
-        result_header.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        result_header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
         ttk.Label(result_header, text="视频信息", style="CardTitle.TLabel").pack(side="left")
         self.state_label = ttk.Label(result_header, text="等待解析", style="State.TLabel")
         self.state_label.pack(side="left", padx=(12, 0))
-        self.open_video_button = ttk.Button(result_header, text="打开视频", style="Small.TButton",
-                                            command=self.open_video, state="disabled")
+        self.open_video_button = Button(result_header, text="打开视频", icon="play", height=32,
+                                        command=self.open_video, background=SURFACE)
+        self.open_video_button.configure(state="disabled")
         self.open_video_button.pack(side="right")
-        self.video_title = ttk.Label(result, textvariable=self.title_var, style="Card.TLabel", foreground=MUTED,
-                                    wraplength=720, justify="left")
-        self.video_title.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        self.video_title = ttk.Label(result, textvariable=self.title_var, style="Card.TLabel",
+                                     foreground=SECONDARY, wraplength=720, justify="left")
+        self.video_title.grid(row=1, column=0, sticky="ew", pady=(0, 13))
         metadata = ttk.Frame(result, style="Card.TFrame")
-        metadata.grid(row=2, column=0, sticky="ew", pady=(0, 12))
+        metadata.grid(row=2, column=0, sticky="ew", pady=(0, 16))
         self._metadata_labels: list[ttk.Label] = []
         for column, (label, variable) in enumerate((
             ("作者", self.author_var), ("时长", self.duration_var),
@@ -436,71 +498,74 @@ class DouyinClipApp:
         )):
             metadata.columnconfigure(column, weight=1, uniform="meta")
             cell = ttk.Frame(metadata, style="Card.TFrame")
-            cell.grid(row=0, column=column, sticky="nsew", padx=(0, 8) if column < 3 else (0, 0))
+            cell.grid(row=0, column=column, sticky="nsew", padx=(0, 12) if column < 3 else (0, 0))
             ttk.Label(cell, text=label, style="Hint.TLabel").pack(anchor="w")
-            value_label = ttk.Label(cell, textvariable=variable, style="Meta.TLabel", wraplength=160, justify="left")
-            value_label.pack(anchor="w", pady=(2, 0))
+            value_label = ttk.Label(cell, textvariable=variable, style="Meta.TLabel", wraplength=160,
+                                    justify="left")
+            value_label.pack(anchor="w", pady=(6, 0))
             self._metadata_labels.append(value_label)
-        self.progress = ttk.Progressbar(result, style="Download.Horizontal.TProgressbar", mode="determinate", maximum=100)
+        self.progress = ttk.Progressbar(result, style="Download.Horizontal.TProgressbar",
+                                        mode="determinate", maximum=100)
         self.progress.grid(row=3, column=0, sticky="ew")
         self.progress_label = ttk.Label(result, textvariable=self.progress_var, style="Hint.TLabel")
-        self.progress_label.grid(row=4, column=0, sticky="e", pady=(5, 3))
+        self.progress_label.grid(row=4, column=0, sticky="e", pady=(7, 8))
         self.status_label = ttk.Label(result, textvariable=self.status_var, style="Card.TLabel",
-                                      wraplength=720, justify="left", foreground=MUTED)
+                                      wraplength=720, justify="left", foreground=SECONDARY)
         self.status_label.grid(row=5, column=0, sticky="ew")
 
         self.advanced_area = ttk.Frame(self.content, style="Page.TFrame")
-        self.advanced_area.grid(row=4, column=0, sticky="ew", pady=(0, 3))
+        self.advanced_area.grid(row=3, column=0, sticky="ew", pady=(0, 4))
         self.advanced_area.columnconfigure(0, weight=1)
-        self.advanced_toggle = ttk.Button(self.advanced_area, text="▸ 高级选项 · 可选 Cookie 文件",
-                                           style="Link.TButton", command=self.toggle_advanced)
+        self.advanced_toggle = Button(self.advanced_area, text="高级选项 · Cookie 文件", icon="chevron_right",
+                                      variant="ghost", height=34, command=self.toggle_advanced, background=BG)
         self.advanced_toggle.grid(row=0, column=0, sticky="w")
-        self.advanced_panel = ttk.Frame(self.advanced_area, style="Card.TFrame", padding=(14, 10))
-        self.advanced_panel.grid(row=1, column=0, sticky="ew", pady=(5, 8))
+        self.advanced_panel = ttk.Frame(self.advanced_area, style="Card.TFrame", padding=(18, 16))
+        self.advanced_panel.grid(row=1, column=0, sticky="ew", pady=(6, 10))
         self.advanced_panel.columnconfigure(0, weight=1)
         ttk.Label(self.advanced_panel, text="Netscape cookies.txt（可选）", style="Card.TLabel").grid(
-            row=0, column=0, columnspan=3, sticky="w", pady=(0, 7)
-        )
-        self.cookie_entry = ttk.Entry(self.advanced_panel, textvariable=self.cookie_var, font=(FONT, 10))
+            row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
+        self.cookie_entry = ttk.Entry(self.advanced_panel, textvariable=self.cookie_var, font=font())
         self.cookie_entry.grid(row=1, column=0, sticky="ew")
-        self.cookie_button = ttk.Button(self.advanced_panel, text="选择文件", command=self.choose_cookie)
+        self.cookie_button = Button(self.advanced_panel, text="选择文件", command=self.choose_cookie,
+                                    height=38, background=SURFACE)
         self.cookie_button.grid(row=1, column=1, padx=(8, 6))
-        self.cookie_clear_button = ttk.Button(self.advanced_panel, text="移除", command=lambda: self.cookie_var.set(""))
+        self.cookie_clear_button = Button(self.advanced_panel, text="移除", variant="ghost", height=38,
+                                          command=lambda: self.cookie_var.set(""), background=SURFACE)
         self.cookie_clear_button.grid(row=1, column=2)
         self.cookie_hint = ttk.Label(
-            self.advanced_panel, text="遇到登录或验证提示时可选择此文件。仅记住路径，不保存 Cookie 内容。",
-            style="Hint.TLabel", wraplength=700, justify="left",
-        )
-        self.cookie_hint.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(7, 0))
+            self.advanced_panel, text="遇到登录或验证提示时使用。只记住文件路径，Cookie 内容保留在本机。",
+            style="Hint.TLabel", wraplength=700, justify="left")
+        self.cookie_hint.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(10, 0))
         self.advanced_panel.grid_remove()
-        ttk.Label(self.content, text="请仅保存您有权使用的视频，尊重创作者版权。", style="Page.TLabel").grid(
-            row=5, column=0, sticky="w", pady=(3, 0)
-        )
+        ttk.Label(self.content, text="仅保存你有权使用的内容，尊重每一位创作者。", style="Page.TLabel").grid(
+            row=4, column=0, sticky="w", pady=(6, 0))
         self._input_controls = (
             self.paste_button, self.clear_button, self.folder_entry, self.folder_button,
             self.cookie_entry, self.cookie_button, self.cookie_clear_button,
         )
 
-    def _card(self, row: int) -> ttk.Frame:
-        border = tk.Frame(self.content, background=CARD, highlightbackground=LINE, highlightthickness=1)
-        border.grid(row=row, column=0, sticky="ew", pady=(0, 12))
-        border.columnconfigure(0, weight=1)
-        inner = ttk.Frame(border, style="Card.TFrame", padding=(16, 12))
-        inner.grid(row=0, column=0, sticky="nsew")
-        return inner
+    def _card(self, row: int) -> tk.Frame:
+        panel = Panel(self.content, background=BG, fill=SURFACE, radius=14, padding=20)
+        panel.grid(row=row, column=0, sticky="ew", pady=(0, 14))
+        return panel.body
 
     def _content_resized(self, _event: tk.Event | None = None) -> None:
         if not self._closing:
             self.canvas.configure(scrollregion=self.canvas.bbox("all"))
 
     def _viewport_resized(self, event: tk.Event) -> None:
-        self.canvas.itemconfigure(self._content_window, width=event.width)
-        wrap = max(350, event.width - 86)
+        width = min(event.width, 1100)
+        if getattr(self, "_download_viewport_width", None) == event.width:
+            return
+        self._download_viewport_width = event.width
+        self.canvas.itemconfigure(self._content_window, width=width)
+        self.canvas.coords(self._content_window, max(0, (event.width - width) // 2), 0)
+        wrap = max(290, width - 112)
         self.video_title.configure(wraplength=wrap)
         self.status_label.configure(wraplength=wrap)
         self.cookie_hint.configure(wraplength=wrap - 12)
         for label in self._metadata_labels:
-            label.configure(wraplength=max(105, (wrap - 24) // 4))
+            label.configure(wraplength=max(80, (wrap - 36) // 4))
 
     def _mousewheel(self, event: tk.Event) -> str | None:
         if not self._closing and self._page != "download":
@@ -516,7 +581,7 @@ class DouyinClipApp:
         if self.share_text.get("1.0", "end-1c") or self.root.focus_get() is self.share_text:
             self.placeholder.place_forget()
         else:
-            self.placeholder.place(x=11, y=9)
+            self.placeholder.place(x=13, y=13)
 
     def _input_changed(self, _event: tk.Event | None = None) -> None:
         if not self.share_text.edit_modified():
@@ -534,6 +599,7 @@ class DouyinClipApp:
 
     def _folder_changed(self, *_args: str) -> None:
         self._schedule_settings_save()
+        self._update_folder_name()
         if self._library_after is not None:
             self.root.after_cancel(self._library_after)
         self._library_after = self.root.after(250, self._refresh_library)
@@ -611,10 +677,10 @@ class DouyinClipApp:
         self._advanced_open = not self._advanced_open
         if self._advanced_open:
             self.advanced_panel.grid()
-            self.advanced_toggle.configure(text="▾ 高级选项 · 可选 Cookie 文件")
+            self.advanced_toggle.configure(icon="chevron_down")
         else:
             self.advanced_panel.grid_remove()
-            self.advanced_toggle.configure(text="▸ 高级选项 · 可选 Cookie 文件")
+            self.advanced_toggle.configure(icon="chevron_right")
 
     def start_download(self) -> None:
         self.show_page("download")
@@ -983,7 +1049,7 @@ def _style_windows_titlebar(window_id: int) -> None:
         else:
             return
         if sys.getwindowsversion().build >= 22000:
-            for attribute, color in ((35, 0x00161211), (36, 0x00F5F4F4), (34, 0x00161211)):
+            for attribute, color in ((35, 0x00141510), (36, 0x00F0F4EF), (34, 0x00141510)):
                 value = wintypes.DWORD(color)
                 dwmapi.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(value), ctypes.sizeof(value))
         # Windows 10 may accept the attribute yet leave a white caption until
@@ -1024,7 +1090,7 @@ def main(argv: list[str] | None = None) -> int:
     root.update_idletasks()
     x = max(0, (root.winfo_screenwidth() - root.winfo_width()) // 2)
     y = max(0, (root.winfo_screenheight() - root.winfo_height()) // 2 - 24)
-    root.geometry(f"1180x820+{x}+{y}")
+    root.geometry(f"1200x820+{x}+{y}")
     result = 0
     if arguments.smoke_test:
         started = time.monotonic()

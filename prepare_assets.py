@@ -43,12 +43,7 @@ for distribution, target_name, suffixes in (
     shutil.copy2(dist.locate_file(choices[0]), LICENSES / target_name)
     print("License:", target_name)
 
-from PIL import Image, ImageDraw
-image = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
-draw = ImageDraw.Draw(image)
-draw.rounded_rectangle((8, 8, 248, 248), radius=54, fill="#126A70")
-draw.rounded_rectangle((56, 163, 200, 202), radius=12, outline="#FFFFFF", width=15)
-draw.rectangle((109, 48, 147, 133), fill="#FFFFFF")
-draw.polygon(((74, 117), (182, 117), (128, 169)), fill="#FFFFFF")
+from ui_theme import ACCENT, icon_image
+image = icon_image("logo", 256, ACCENT).copy()
 image.save(ASSETS / "app.ico", sizes=[(16,16), (24,24), (32,32), (48,48), (64,64), (128,128), (256,256)])
 print("Icon ready")

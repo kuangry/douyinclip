@@ -3,23 +3,21 @@ from __future__ import annotations
 
 from pathlib import Path
 import queue
+import re
 import threading
 import tkinter as tk
 from tkinter import ttk
 from typing import Callable
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
+from tkinter import font as tkfont
+
+from ui_theme import (BG as BACKGROUND, SURFACE, HOVER as SURFACE_HOVER, TEXT,
+                      SECONDARY, MUTED, ACCENT, LINE as BORDER, FONT, SELECT,
+                      Button, icon_photo, icon_image, rounded_image)
 
 from video_library import VideoEntry, VideoLibrary
 
-BACKGROUND = "#111216"
-SURFACE = "#1B1D23"
-SURFACE_HOVER = "#242730"
-TEXT = "#F4F4F5"
-SECONDARY = "#91949F"
-ACCENT = "#F5CF54"
-BORDER = "#30323B"
-FONT = "Microsoft YaHei UI"
 PAGE_SIZE = 48
 
 
@@ -52,6 +50,9 @@ class GalleryView(tk.Frame):
         self.entries: list[VideoEntry] = []
         self.filtered: list[VideoEntry] = []
         self._closed = False
+        self._hovered: str | None = None
+        self._collection_width = 0
+        self._icon_refs = []
         self._favorites_only = False
         self._collection = None
         self._limit = PAGE_SIZE
@@ -92,86 +93,128 @@ class GalleryView(tk.Frame):
         return self._worker is not None and self._worker.is_alive()
 
     def _button(self, parent, text, command, *, primary=False):
-        return tk.Button(parent, text=text, command=command, font=(FONT, 10, "bold" if primary else "normal"),
-                         bg=ACCENT if primary else SURFACE, fg="#191A1E" if primary else TEXT,
-                         activebackground="#FFE084" if primary else SURFACE_HOVER,
-                         activeforeground="#191A1E" if primary else TEXT,
-                         relief="flat", borderwidth=0, padx=16, pady=10, cursor="hand2",
-                         highlightthickness=1, highlightbackground=ACCENT if primary else BORDER,
-                         highlightcolor=ACCENT)
+        return Button(parent, text=text, command=command, variant="primary" if primary else "secondary")
 
     def _build(self):
-        header = tk.Frame(self, bg=BACKGROUND, padx=28, pady=23)
+        header = tk.Frame(self, bg=BACKGROUND, padx=32, pady=26)
         header.pack(fill="x")
-        title_row = tk.Frame(header, bg=BACKGROUND)
-        title_row.pack(fill="x")
-        self.heading = tk.Label(title_row, text="我的视频", font=(FONT, 24, "bold"), fg=TEXT, bg=BACKGROUND)
-        self.heading.pack(side="left", anchor="w")
-        self.download_action = self._button(title_row, "＋  下载视频", self.on_download, primary=True)
-        self.download_action.pack(side="right", padx=(10, 0))
-        self.choose_action = self._button(title_row, "选择视频目录", self.on_choose_folder)
-        self.choose_action.pack(side="right")
-        tk.Label(header, text="下载后自动收录，喜欢的内容随时回看。", font=(FONT, 10),
-                 fg=SECONDARY, bg=BACKGROUND).pack(anchor="w", pady=(6, 20))
+        top = tk.Frame(header, bg=BACKGROUND)
+        top.pack(fill="x")
+        labels = tk.Frame(top, bg=BACKGROUND)
+        labels.pack(side="left", anchor="w")
+        self.heading = tk.Label(labels, text="我的视频", font=(FONT, 22, "bold"), fg=TEXT, bg=BACKGROUND)
+        self.heading.pack(anchor="w")
+        self.subtitle = tk.Label(labels, text="把喜欢的片刻，留在这里。", font=(FONT, 10),
+                                 fg=SECONDARY, bg=BACKGROUND)
+        self.subtitle.pack(anchor="w", pady=(7, 0))
+        actions = tk.Frame(top, bg=BACKGROUND)
+        actions.pack(side="right", anchor="center")
+        self.choose_action = Button(actions, text="选择目录", icon="folder", command=self.on_choose_folder)
+        self.choose_action.pack(side="left", padx=(0, 10))
+        self.download_action = Button(actions, text="下载视频", icon="plus", command=self.on_download, variant="primary")
+        self.download_action.pack(side="left")
 
         toolbar = tk.Frame(header, bg=BACKGROUND)
-        toolbar.pack(fill="x")
-        search_border = tk.Frame(toolbar, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER)
-        search_border.pack(side="left", fill="x", expand=True, padx=(0, 12))
-        tk.Label(search_border, text="⌕", font=(FONT, 20), fg=SECONDARY, bg=SURFACE).pack(side="left", padx=(12, 6))
-        self.search_entry = tk.Entry(search_border, textvariable=self.search_var, font=(FONT, 10),
+        toolbar.pack(fill="x", pady=(26, 0))
+        search = tk.Frame(toolbar, bg=BACKGROUND, height=42)
+        search.pack(side="left", fill="x", expand=True, padx=(0, 12))
+        search.pack_propagate(False)
+        self._search_canvas = tk.Canvas(search, bg=BACKGROUND, highlightthickness=0, borderwidth=0)
+        self._search_canvas.place(x=0, y=0, relwidth=1, relheight=1)
+        self._search_image = None
+        def paint_search(event):
+            self._search_image = ImageTk.PhotoImage(rounded_image(max(1, event.width), 42, 10,
+                                                                  SURFACE, BACKGROUND, BORDER), master=self)
+            self._search_canvas.delete("all")
+            self._search_canvas.create_image(0, 0, image=self._search_image, anchor="nw")
+        search.bind("<Configure>", paint_search)
+        search_icon = icon_photo(self, "search", 18)
+        self._icon_refs.append(search_icon)
+        tk.Label(search, image=search_icon, bg=SURFACE).place(x=14, y=11, width=18, height=20)
+        self.search_entry = tk.Entry(search, textvariable=self.search_var, font=(FONT, 10),
                                      bg=SURFACE, fg=TEXT, insertbackground=ACCENT, relief="flat",
-                                     highlightthickness=0, selectbackground="#5A4A20")
-        self.search_entry.pack(side="left", fill="both", expand=True, ipady=9, padx=(0, 10))
-        self.search_placeholder = tk.Label(self.search_entry, text="搜索视频标题、作者或文件名", fg=SECONDARY,
+                                     highlightthickness=0, selectbackground=SELECT)
+        self.search_entry.place(x=42, y=10, relwidth=1, width=-96, height=23)
+        self.search_placeholder = tk.Label(self.search_entry, text="搜索标题、作者或文件名", fg=MUTED,
                                           bg=SURFACE, font=(FONT, 10), cursor="xterm")
         self.search_placeholder.place(x=0, rely=0.5, anchor="w")
         self.search_placeholder.bind("<Button-1>", lambda _event: self.search_entry.focus_set())
         self.search_entry.bind("<FocusIn>", lambda _event: self._placeholder())
         self.search_entry.bind("<FocusOut>", lambda _event: self._placeholder())
-        self.sort_menu = ttk.Combobox(toolbar, state="readonly", textvariable=self.sort_var,
-                                     values=("最近下载", "标题 A-Z", "文件大小"), width=12, style="Shelf.TCombobox")
-        self.sort_menu.pack(side="left", ipady=5, padx=(0, 10))
-        self.sort_menu.bind("<<ComboboxSelected>>", lambda _event: self._apply_filter())
-        self.refresh_action = self._button(toolbar, "刷新", self.refresh)
+        tk.Label(search, text="Ctrl F", fg=MUTED, bg=SURFACE, font=(FONT, 8)).place(relx=1, x=-13, rely=.5, anchor="e")
+        self.sort_menu = Button(toolbar, text="最近下载", icon="chevron_down", command=self._sort_popup, width=128, height=42)
+        self.sort_menu.pack(side="left", padx=(0, 8))
+        self.refresh_action = Button(toolbar, icon="refresh", variant="icon", command=self.refresh, width=42, height=42)
         self.refresh_action.pack(side="left")
         self.collections = tk.Frame(header, bg=BACKGROUND)
-        self.collections.pack(fill="x", pady=(18, 0))
+        self.collections.pack(fill="x", pady=(17, 0))
         self._build_collections()
 
-        notice = tk.Frame(self, bg=BACKGROUND, padx=28)
-        notice.pack(fill="x")
-        tk.Label(notice, textvariable=self.notice_var, fg=ACCENT, bg=BACKGROUND,
-                 font=(FONT, 9), anchor="w", wraplength=800).pack(fill="x")
+        self._notice_frame = tk.Frame(self, bg=SELECT, padx=14, pady=9)
+        tk.Label(self._notice_frame, textvariable=self.notice_var, fg=ACCENT, bg=SELECT,
+                 font=(FONT, 9), anchor="w", wraplength=750).pack(fill="x")
 
         viewport = tk.Frame(self, bg=BACKGROUND)
-        viewport.pack(fill="both", expand=True, padx=(28, 12), pady=(8, 0))
+        viewport.pack(fill="both", expand=True, padx=(32, 17), pady=(0, 0))
         viewport.rowconfigure(0, weight=1)
         viewport.columnconfigure(0, weight=1)
+        viewport.columnconfigure(1, minsize=13)
         self.canvas = tk.Canvas(viewport, bg=BACKGROUND, highlightthickness=0, yscrollincrement=24)
         self.canvas.grid(row=0, column=0, sticky="nsew")
-        scrollbar = ttk.Scrollbar(viewport, orient="vertical", command=self.canvas.yview, style="Shelf.Vertical.TScrollbar")
-        scrollbar.grid(row=0, column=1, sticky="ns")
-        self.canvas.configure(yscrollcommand=scrollbar.set)
+        self._scrollbar = ttk.Scrollbar(viewport, orient="vertical", command=self.canvas.yview, style="Shelf.Vertical.TScrollbar")
+        self._scrollbar.grid(row=0, column=1, sticky="ns", padx=(7, 0))
+        self.canvas.configure(yscrollcommand=self._scroll_changed)
         self.grid_frame = tk.Frame(self.canvas, bg=BACKGROUND)
         self._window = self.canvas.create_window((0, 0), window=self.grid_frame, anchor="nw")
         self.grid_frame.bind("<Configure>", lambda _event: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self.canvas.bind("<Configure>", self._viewport_changed)
         self.empty_frame = tk.Frame(self.grid_frame, bg=BACKGROUND)
-        tk.Label(self.empty_frame, text="▧", font=(FONT, 46), fg="#454955", bg=BACKGROUND).pack(pady=(40, 14))
-        self.empty_title = tk.Label(self.empty_frame, text="还没有视频", font=(FONT, 18, "bold"), fg=TEXT, bg=BACKGROUND)
+        illustration = tk.Canvas(self.empty_frame, width=140, height=110, bg=BACKGROUND, highlightthickness=0)
+        illustration.pack(pady=(26, 8))
+        image = Image.new("RGB", (140, 110), BACKGROUND)
+        draw = ImageDraw.Draw(image)
+        draw.rounded_rectangle((30, 11, 110, 91), radius=24, fill=SURFACE)
+        image.paste(icon_image("collection", 42, ACCENT), (49, 30), icon_image("collection", 42, ACCENT))
+        self._empty_photo = ImageTk.PhotoImage(image, master=self)
+        illustration.create_image(0, 0, image=self._empty_photo, anchor="nw")
+        self.empty_title = tk.Label(self.empty_frame, text="还没有视频", font=(FONT, 17, "bold"), fg=TEXT, bg=BACKGROUND)
         self.empty_title.pack()
-        self.empty_hint = tk.Label(self.empty_frame, text="下载一个视频，或选择已经保存视频的文件夹。", font=(FONT, 10),
-                                   fg=SECONDARY, bg=BACKGROUND, wraplength=500, justify="center")
-        self.empty_hint.pack(pady=(9, 20))
-        self.empty_action = self._button(self.empty_frame, "去下载第一个视频", self.on_download, primary=True)
-        self.empty_action.pack(pady=(0, 50))
-        self.more_button = self._button(self.grid_frame, "加载更多视频", self._load_more)
-        footer = tk.Frame(self, bg=BACKGROUND, padx=28, pady=12)
+        self.empty_hint = tk.Label(self.empty_frame, text="下载喜欢的视频，或打开已有的视频目录。", font=(FONT, 10),
+                                   fg=SECONDARY, bg=BACKGROUND, wraplength=480, justify="center")
+        self.empty_hint.pack(pady=(10, 23))
+        empty_actions = tk.Frame(self.empty_frame, bg=BACKGROUND)
+        empty_actions.pack(pady=(0, 34))
+        self.empty_action = Button(empty_actions, text="下载第一个视频", icon="plus", command=self.on_download, variant="primary")
+        self.empty_action.pack(side="left", padx=(0, 10))
+        self.empty_choose = Button(empty_actions, text="打开视频目录", icon="folder", command=self.on_choose_folder)
+        self.empty_choose.pack(side="left")
+        self.more_button = Button(self.grid_frame, text="加载更多视频", command=self._load_more, variant="secondary")
+        footer = tk.Frame(self, bg=BACKGROUND, padx=32, pady=13)
         footer.pack(fill="x")
-        tk.Label(footer, textvariable=self.count_var, bg=BACKGROUND, fg=SECONDARY, font=(FONT, 9)).pack(side="left")
-        tk.Label(footer, text="点击封面播放  ·  ☆ 标记收藏", bg=BACKGROUND, fg=SECONDARY,
-                 font=(FONT, 9)).pack(side="right")
+        tk.Label(footer, textvariable=self.count_var, bg=BACKGROUND, fg=MUTED, font=(FONT, 9)).pack(side="left")
+        tk.Label(footer, text="仅保存在本机", bg=BACKGROUND, fg=MUTED, font=(FONT, 9)).pack(side="right")
+
+    def _scroll_changed(self, first, last):
+        self._scrollbar.set(first, last)
+        if float(first) <= 0 and float(last) >= 1:
+            self._scrollbar.grid_remove()
+        else:
+            self._scrollbar.grid()
+
+    def _sort_popup(self):
+        menu = tk.Menu(self, tearoff=False, bg=SURFACE, fg=TEXT, activebackground=SELECT,
+                       activeforeground=ACCENT, bd=0, font=(FONT, 10))
+        for label in ("最近下载", "标题 A-Z", "文件大小"):
+            menu.add_command(label=label, command=lambda value=label: self._set_sort(value))
+        try:
+            menu.tk_popup(self.sort_menu.winfo_rootx(), self.sort_menu.winfo_rooty() + 44)
+        finally:
+            menu.grab_release()
+
+    def _set_sort(self, value):
+        self.sort_var.set(value)
+        self.sort_menu.configure(text=value)
+        self._apply_filter()
 
     def set_favorites(self, enabled: bool):
         if enabled != self._favorites_only:
@@ -186,21 +229,28 @@ class GalleryView(tk.Frame):
     def _build_collections(self):
         for child in self.collections.winfo_children():
             child.destroy()
-        choices = [("全部", None)]
+        choices = [("全部视频", None)]
         if any(not entry.collection for entry in self.entries):
             choices.append(("根目录", ""))
-        choices.extend((compact_title(name, 13), name) for name in sorted({entry.collection for entry in self.entries if entry.collection}))
+        choices.extend((compact_title(name.replace("\\", " / "), 15), name)
+                       for name in sorted({entry.collection for entry in self.entries if entry.collection}))
         if self._collection is not None and self._collection not in {value for _, value in choices}:
             self._collection = None
-        for index, (label, value) in enumerate(choices):
-            button = tk.Button(self.collections, text=("▱  " if value is not None else "") + label,
-                               command=lambda current=value: self._select_collection(current),
-                               font=(FONT, 10, "bold" if value == self._collection else "normal"),
-                               fg=ACCENT if value == self._collection else SECONDARY,
-                               bg="#302A1A" if value == self._collection else BACKGROUND,
-                               activebackground=SURFACE_HOVER, activeforeground=TEXT,
-                               relief="flat", borderwidth=0, padx=12, pady=6, cursor="hand2")
-            button.grid(row=index // 6, column=index % 6, sticky="w", padx=(0, 6), pady=(0, 5))
+        available = max(400, self.canvas.winfo_width() if hasattr(self, "canvas") else self.winfo_width() - 64)
+        self._collection_width = available
+        x, row = 0, 0
+        for label, value in choices:
+            button = Button(self.collections, text=label, variant="chip", height=32,
+                            icon="folder" if value is not None else None,
+                            selected=value == self._collection,
+                            command=lambda current=value: self._select_collection(current))
+            width = int(button.cget("width"))
+            if x and x + width > available:
+                row += 1
+                x = 0
+            button.place(x=x, y=row * 38, width=width, height=32)
+            x += width + 8
+        self.collections.configure(height=(row + 1) * 38)
 
     def _select_collection(self, collection):
         self._collection = collection
@@ -239,11 +289,13 @@ class GalleryView(tk.Frame):
             self.filtered.sort(key=lambda entry: entry.added_at or entry.modified, reverse=True)
         self._render()
         self.count_var.set(f"{len(self.filtered)} 个视频" + (f" / 共 {len(self.entries)} 个" if len(self.filtered) != len(self.entries) else "")
-                           + ("  ·  正在生成封面…" if self._pending else "  ·  保存在本机"))
+                           + ("  ·  正在生成封面…" if self._pending else ""))
         self.canvas.yview_moveto(0)
 
     def _viewport_changed(self, event):
         self.canvas.itemconfigure(self._window, width=event.width)
+        if abs(event.width - self._collection_width) > 24:
+            self._build_collections()
         if self._layout_after:
             self.after_cancel(self._layout_after)
         self._layout_after = self.after(100, self._render)
@@ -254,29 +306,32 @@ class GalleryView(tk.Frame):
         self._layout_after = None
         if self._closed:
             return
-        width = max(400, self.canvas.winfo_width() - 14)
-        columns = max(2, min(6, (width + 18) // 222))
-        card_width = max(170, (width - (columns - 1) * 16) // columns)
+        width = max(360, self.canvas.winfo_width() - 2)
+        gap = 18
+        columns = max(2, min(6, (width + gap) // 212))
+        card_width = max(156, (width - (columns - 1) * gap) // columns)
         self._columns, self._card_width = columns, card_width
-        for key, (canvas, _, _) in self._cards.items():
+        for canvas, _, _ in self._cards.values():
             canvas.master.destroy()
         self._cards.clear()
         self._photos.clear()
         self.empty_frame.grid_forget()
         self.more_button.grid_forget()
         for column in range(6):
-            self.grid_frame.columnconfigure(column, weight=0)
+            self.grid_frame.columnconfigure(column, weight=0, minsize=0)
         if not self.filtered:
-            self.empty_frame.grid(row=0, column=0, columnspan=columns, sticky="nsew")
-            self.grid_frame.columnconfigure(0, weight=1)
+            self.grid_frame.columnconfigure(0, weight=1, minsize=width)
+            self.empty_frame.grid(row=0, column=0, sticky="nsew", pady=(12, 0))
             if self.entries:
-                self.empty_title.configure(text="没有找到匹配的视频")
-                self.empty_hint.configure(text="试试其他关键词、文件夹，或取消收藏筛选。")
-                self.empty_action.configure(text="查看全部视频", command=self.clear_filters)
+                self.empty_title.configure(text="还没有收藏" if self._favorites_only and not self.search_var.get() and self._collection is None else "没有找到匹配的视频")
+                self.empty_hint.configure(text="点亮视频下方的星标，把喜欢的内容收进来。" if self._favorites_only else "试试其他关键词，或查看全部视频。")
+                self.empty_action.configure(text="查看全部视频", icon="grid", command=self.clear_filters)
+                self.empty_choose.pack_forget()
             else:
                 self.empty_title.configure(text="还没有视频")
-                self.empty_hint.configure(text="下载一个视频，或选择已经保存视频的文件夹。")
-                self.empty_action.configure(text="去下载第一个视频", command=self.on_download)
+                self.empty_hint.configure(text="下载喜欢的视频，或打开已有的视频目录。")
+                self.empty_action.configure(text="下载第一个视频", icon="plus", command=self.on_download)
+                self.empty_choose.pack(side="left")
             return
         for index, entry in enumerate(self.filtered[:self._limit]):
             self._create_card(entry, index // columns, index % columns, card_width)
@@ -293,37 +348,67 @@ class GalleryView(tk.Frame):
 
     def _create_card(self, entry, row, column, width):
         key = entry.key
-        height = round(width * 1.28)
-        card = tk.Frame(self.grid_frame, bg=SURFACE, highlightthickness=1, highlightbackground="#25272F")
-        card.grid(row=row, column=column, sticky="nw", padx=(0, 16 if column < self._columns - 1 else 0), pady=(0, 18))
-        cover = tk.Canvas(card, width=width, height=height, bg="#242731", highlightthickness=0, cursor="hand2")
+        height = round(width * 1.35)
+        card = tk.Frame(self.grid_frame, bg=BACKGROUND, width=width)
+        card.grid(row=row, column=column, sticky="nw", padx=(0, 18 if column < self._columns - 1 else 0), pady=(0, 24))
+        cover = tk.Canvas(card, width=width, height=height, bg=BACKGROUND, highlightthickness=0,
+                          borderwidth=0, cursor="hand2", takefocus=True)
         cover.pack()
         cover.bind("<Button-1>", lambda _event, item=entry: self.play(item))
         cover.bind("<Return>", lambda _event, item=entry: self.play(item))
-        favorite = tk.Button(card, text="★" if entry.favorite else "☆", command=lambda item=entry: self.toggle_favorite(item),
-                             font=(FONT, 16), fg=ACCENT if entry.favorite else "#FFFFFF", bg="#25262D",
-                             activebackground="#45402B", activeforeground=ACCENT, relief="flat", borderwidth=0,
-                             cursor="hand2", padx=6, pady=0, takefocus=True)
-        favorite.place(relx=1.0, x=-9, y=8, anchor="ne")
-        text_area = tk.Frame(card, bg=SURFACE, width=width, height=70)
+        cover.bind("<Enter>", lambda _event, current=key: self._cover_hover(current, True))
+        cover.bind("<Leave>", lambda _event, current=key: self._cover_hover(current, False))
+        cover.bind("<FocusIn>", lambda _event, current=key: self._cover_hover(current, True))
+        cover.bind("<FocusOut>", lambda _event, current=key: self._cover_hover(current, False))
+        text_area = tk.Frame(card, bg=BACKGROUND, width=width, height=82)
         text_area.pack(fill="x")
         text_area.pack_propagate(False)
-        title = tk.Label(text_area, text=compact_title(entry.title, 31), font=(FONT, 10, "bold"), fg=TEXT,
-                         bg=SURFACE, wraplength=width - 20, justify="left", anchor="nw", cursor="hand2")
-        title.place(x=10, y=9, width=width - 20, height=37)
+        # File IDs belong to the on-disk name, not the visual title.
+        title_text = re.sub(r"_\d{15,22}(?: \(\d+\))?$", "", entry.title).strip() or entry.title
+        caption = title_text.split("#", 1)[0].strip()
+        title_text = self._two_lines(caption or title_text, width)
+        title = tk.Label(text_area, text=title_text, font=(FONT, 10), fg=TEXT, bg=BACKGROUND,
+                         justify="left", anchor="nw", cursor="hand2")
+        title.place(x=0, y=10, width=width, height=43)
         title.bind("<Button-1>", lambda _event, item=entry: self.play(item))
         detail = entry.author or entry.collection or "本地视频"
-        tk.Label(text_area, text=compact_title(detail, 20), fg=SECONDARY, bg=SURFACE,
-                 font=(FONT, 9), anchor="w").place(x=10, y=46, width=width - 45, height=18)
-        menu = tk.Button(text_area, text="⋯", font=(FONT, 13), bg=SURFACE, fg=SECONDARY,
-                         activebackground=SURFACE_HOVER, activeforeground=TEXT, relief="flat", borderwidth=0,
-                         cursor="hand2", command=lambda item=entry: self._item_menu(item))
-        menu.place(x=width - 31, y=41, width=26, height=24)
+        detail_label = tk.Label(text_area, text=self._fit_text(detail, width - 64, 9), fg=MUTED,
+                                bg=BACKGROUND, font=(FONT, 9), anchor="w")
+        detail_label.place(x=0, y=56, width=width - 64, height=20)
+        favorite = Button(text_area, icon="star_fill" if entry.favorite else "star", variant="icon", width=28, height=28,
+                          command=lambda item=entry: self.toggle_favorite(item))
+        favorite.place(x=width - 61, y=51)
+        if entry.favorite:
+            favorite.configure(fg=ACCENT)
+        menu = Button(text_area, icon="more", variant="icon", width=28, height=28,
+                      command=lambda item=entry: self._item_menu(item))
+        menu.place(x=width - 28, y=51)
         self._cards[key] = (cover, favorite, entry)
         self._paint_cover(key, self._cover_paths.get(key))
         if key not in self._cover_paths and key not in self._requested:
             self._requested.add(key)
             self._submit("thumbnail", {"entry": entry}, priority=5)
+
+    def _fit_text(self, value, width, size=10):
+        measure = tkfont.Font(self, font=(FONT, size)).measure
+        value = " ".join(str(value).split())
+        if measure(value) <= width:
+            return value
+        while value and measure(value + "…") > width:
+            value = value[:-1]
+        return value + "…"
+
+    def _two_lines(self, value, width):
+        value = " ".join(str(value).split())
+        measure = tkfont.Font(self, font=(FONT, 10)).measure
+        first = ""
+        while value and measure(first + value[0]) <= width:
+            first, value = first + value[0], value[1:]
+        return first + ("\n" + self._fit_text(value, width) if value else "")
+
+    def _cover_hover(self, key, hovering):
+        self._hovered = key if hovering else None
+        self._paint_cover(key, self._cover_paths.get(key))
 
     def _paint_cover(self, key: str, path: Path | None):
         card = self._cards.get(key)
@@ -332,33 +417,51 @@ class GalleryView(tk.Frame):
         cover, _, entry = card
         width, height = int(cover["width"]), int(cover["height"])
         cover.delete("all")
+        image = Image.new("RGBA", (width, height), SURFACE)
         if path:
             try:
                 with Image.open(path) as source:
-                    image = ImageOps.fit(source.convert("RGB"), (width, height), method=Image.Resampling.LANCZOS).convert("RGBA")
-                overlay = Image.new("RGBA", image.size)
-                draw = ImageDraw.Draw(overlay)
-                for y in range(max(0, height - 90), height):
-                    draw.line((0, y, width, y), fill=(0, 0, 0, int(150 * (y - height + 90) / 90)))
-                image = Image.alpha_composite(image, overlay)
-                photo = ImageTk.PhotoImage(image, master=self)
-                self._photos[key] = photo
-                cover.create_image(0, 0, image=photo, anchor="nw")
+                    image = ImageOps.fit(source.convert("RGB"), (width, height), method=Image.Resampling.LANCZOS,
+                                         centering=(.5, .32)).convert("RGBA")
             except (OSError, ValueError):
                 path = None
+        draw_layer = Image.new("RGBA", image.size)
+        draw = ImageDraw.Draw(draw_layer)
+        if path:
+            for y in range(max(0, height - 62), height):
+                draw.line((0, y, width, y), fill=(4, 10, 7, int(130 * (y - height + 62) / 62)))
+        else:
+            icon = icon_image("film", 36, MUTED)
+            draw_layer.paste(icon, ((width - 36) // 2, height // 2 - 35), icon)
+        if self._hovered == key:
+            draw.rectangle((0, 0, width, height), fill=(0, 0, 0, 42))
+            center = width / 2, height / 2
+            draw.ellipse((center[0] - 23, center[1] - 23, center[0] + 23, center[1] + 23), fill=(235, 246, 238, 235))
+            play = icon_image("play", 23, BACKGROUND)
+            draw_layer.paste(play, (round(center[0] - 10), round(center[1] - 11)), play)
+        if entry.favorite:
+            draw.rounded_rectangle((width - 35, 10, width - 10, 35), radius=9, fill=(15, 23, 18, 195))
+            mark = icon_image("star_fill", 14, ACCENT)
+            draw_layer.paste(mark, (width - 29, 15), mark)
+        image = Image.alpha_composite(image, draw_layer)
+        mask = Image.new("L", (width * 3, height * 3))
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, width * 3 - 1, height * 3 - 1), radius=33, fill=255)
+        mask = mask.resize((width, height), Image.Resampling.LANCZOS)
+        background = Image.new("RGB", image.size, BACKGROUND)
+        background.paste(image, (0, 0), mask)
+        photo = ImageTk.PhotoImage(background, master=self)
+        self._photos[key] = photo
+        cover.create_image(0, 0, image=photo, anchor="nw")
         if not path:
-            cover.create_rectangle(0, 0, width, height, fill="#272A33", outline="")
-            cover.create_text(width / 2, height / 2 - 15, text="▷", font=(FONT, 40), fill="#686C7B")
-            cover.create_text(width / 2, height / 2 + 38,
-                              text="封面生成中" if key in self._requested else "暂无封面 · 点击播放",
-                              font=(FONT, 9), fill="#9296A5")
-        cover.create_text(12, height - 16, text="▶", font=(FONT, 11), fill="white", anchor="w")
+            cover.create_text(width / 2, height / 2 + 20,
+                              text="正在生成封面" if key in self._requested else "暂无封面",
+                              font=(FONT, 9), fill=MUTED)
         duration = duration_label(entry.duration)
         if duration:
-            cover.create_text(width - 10, height - 16, text=duration, font=(FONT, 9, "bold"), fill="white", anchor="e")
+            cover.create_text(width - 12, height - 17, text=duration, font=(FONT, 9), fill=TEXT, anchor="e")
 
     def _item_menu(self, entry):
-        menu = tk.Menu(self, tearoff=False, bg=SURFACE, fg=TEXT, activebackground="#3C3A2C", activeforeground=ACCENT,
+        menu = tk.Menu(self, tearoff=False, bg=SURFACE, fg=TEXT, activebackground=SELECT, activeforeground=ACCENT,
                        font=(FONT, 10))
         menu.add_command(label="播放视频", command=lambda: self.play(entry))
         menu.add_command(label="取消收藏" if entry.favorite else "标记收藏", command=lambda: self.toggle_favorite(entry))
@@ -404,9 +507,15 @@ class GalleryView(tk.Frame):
         if self._closed:
             return
         self.notice_var.set(message)
+        self._notice_frame.pack(fill="x", padx=32, pady=(0, 14), before=self.canvas.master)
         if self._notice_after:
             self.after_cancel(self._notice_after)
-        self._notice_after = self.after(6000, lambda: self.notice_var.set(""))
+        self._notice_after = self.after(6000, self._hide_notice)
+
+    def _hide_notice(self):
+        self._notice_after = None
+        self.notice_var.set("")
+        self._notice_frame.pack_forget()
 
     def refresh(self):
         if self._closed:
@@ -531,7 +640,7 @@ class GalleryView(tk.Frame):
                 elif result in ("record", "favorite"):
                     self.notify("视频文件已保留，但未能保存收藏信息，请检查本机数据目录。")
         if not self._pending:
-            self.count_var.set(f"{len(self.filtered)} 个视频" + (f" / 共 {len(self.entries)} 个" if len(self.filtered) != len(self.entries) else "") + "  ·  保存在本机")
+            self.count_var.set(f"{len(self.filtered)} 个视频" + (f" / 共 {len(self.entries)} 个" if len(self.filtered) != len(self.entries) else ""))
         elif self._poll_after is None:
             self._poll_after = self.after(40, self._drain)
 

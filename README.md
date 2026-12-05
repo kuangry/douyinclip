@@ -2,14 +2,16 @@
 
 Windows 中文桌面工具：以本地视频封面库为主界面，可搜索、按文件夹浏览及收藏；下载页保留原有抖音分享解析和视频保存功能。
 
-[下载 Windows 版](https://github.com/kuangry/douyinclip/releases/latest) · [v1.1.1 深色标题栏版](https://github.com/kuangry/douyinclip/releases/tag/v1.1.1)
+v1.2.0 采用统一的石墨灰与薄荷绿界面：精简侧栏、圆角封面、矢量图标和清晰的操作层级。视频库、收藏与下载页使用同一套控件；窗口大小调整时封面网格自动换列。卡片优先显示标题正文，完整标题、作者和文件名仍可搜索。
+
+[下载 Windows 版](https://github.com/kuangry/douyinclip/releases/latest) · [v1.2.0 界面改版](https://github.com/kuangry/douyinclip/releases/tag/v1.2.0)
 
 ## 直接使用
 
-1. 从 Release 下载 `DouyinClip-v1.1.1-Windows.zip`，解压后双击「抖音视频提取.exe」。无需安装 Python。
+1. 从 Release 下载 `DouyinClip-v1.2.0-Windows.zip`，解压后双击「抖音视频提取.exe」。无需安装 Python。
 2. 首次进入「我的视频」封面墙。选择已保存视频的目录，即可按封面浏览并点击播放。
 3. 新下载时点击左侧「下载视频」，粘贴抖音分享内容，选择保存目录后点击「解析并下载」。
-4. 下载完成自动返回视频库。卡片右上角 ☆ 可收藏，左侧「我的收藏」集中查看；默认目录为当前用户的 `Downloads\抖音视频`。
+4. 下载完成自动返回视频库。点击卡片的星标按钮可收藏，左侧「我的收藏」集中查看；默认目录为当前用户的 `Downloads\抖音视频`。
 
 支持 `v.douyin.com` 短链接、`www.douyin.com/video/编号`、`iesdouyin.com/share/video/编号`、网页 `modal_id` 链接，也可以直接粘贴视频编号。一次处理一个视频。图片作品、直播、私密内容、分段/加密视频不在本版本支持范围内。
 
@@ -43,7 +45,7 @@ python -m venv .venv
 
 请先在仓库根目录执行以上命令创建 `.venv`，然后可双击同目录中的 `启动源码版.cmd`。虚拟环境不随发行包分发。
 
-当前共 88 项回归，87 项通过，1 项因本机符号链接权限不足跳过。覆盖界面导航、下载自动入库、收藏持久化、搜索筛选、封面缓存、目录别名与跨进程索引保存，以及既有解析下载行为。
+88 项回归中 87 项通过、1 项因本机符号链接权限不足跳过。另已验证新按钮的鼠标和键盘操作，以及 960、1200、1440 宽度下的实际界面、真实视频封面、空态和下载页。
 
 运行离线回归检查：
 
@@ -72,5 +74,3 @@ python -m venv .venv
 - 详细第三方声明和许可证见 `THIRD_PARTY_NOTICES.md` 与 `licenses/`。
 
 本项目为本地视频库生成缩略图并缓存，不重新下载或编码媒体；Windows Shell 提取失败时仅在系统已安装 FFmpeg 的情况下尝试备用。
-
-请仅保存拥有权利或获得授权的视频，尊重原作者署名及适用规则。
