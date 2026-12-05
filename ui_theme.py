@@ -14,7 +14,7 @@ from PIL import Image, ImageColor, ImageDraw, ImageTk
 from themes import ThemeSpec, get_theme as find_theme, render_motif
 
 _theme = find_theme()
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 
 
 def get_theme() -> ThemeSpec:

@@ -338,6 +338,8 @@ class GalleryView(tk.Frame):
         self.canvas.yview_moveto(0)
 
     def _viewport_changed(self, event):
+        if self._closed:
+            return
         self.canvas.itemconfigure(self._window, width=event.width)
         if abs(event.width - self._collection_width) > 24:
             self._build_collections()

@@ -9,6 +9,7 @@ from typing import Callable
 from PIL import Image, ImageOps, ImageTk
 
 import ui_theme as ui
+from fullscreen_controls import FullscreenControls
 
 
 def clock_label(seconds: float) -> str:
@@ -31,6 +32,9 @@ class PlayerView(tk.Frame):
         self._resize_after = None
         self._closed = False
         self._fullscreen = False
+        self._fullscreen_controls = None
+        self._hud_activity_at = 0.
+        self._hud_pointer = None
         self._dragging = False
         self._seek_value = 0.0
         self._volume = .65
@@ -62,9 +66,15 @@ class PlayerView(tk.Frame):
         tk.Label(self.header, text="本地播放", bg=ui.BG, fg=ui.MUTED,
                  font=ui.font(9)).grid(row=0, column=2, padx=(12, 0))
         if not hasattr(self, "screen") or not self.screen.winfo_exists():
-            self.screen = tk.Canvas(self, bg="#07090C", highlightthickness=0,
+            self.viewport = tk.Frame(self, bg="#000000", cursor="hand2")
+            self.viewport.grid(row=1, column=0, sticky="nsew", padx=24)
+            self.viewport.bind("<Configure>", self._resized)
+            self.viewport.bind("<Button-1>", self._screen_click)
+            self.viewport.bind("<Double-Button-1>", self._screen_double_click)
+            self._native_surface_size = None
+            self.screen = tk.Canvas(self.viewport, bg="#000000", highlightthickness=0,
                                     borderwidth=0, takefocus=True, cursor="hand2")
-            self.screen.grid(row=1, column=0, sticky="nsew", padx=24)
+            self.screen.place(relx=.5, rely=.5, anchor="center", relwidth=1, relheight=1)
             self.screen.bind("<Configure>", self._resized)
             self.screen.bind("<Expose>", self._screen_exposed)
             self.screen.bind("<Button-1>", self._screen_click)
@@ -108,7 +118,8 @@ class PlayerView(tk.Frame):
         self._paint_timeline()
         if self._fullscreen:
             self.header.grid_remove()
-            self.screen.grid_configure(padx=0)
+            self.controls.grid_remove()
+            self.viewport.grid_configure(padx=0)
 
     def open(self, path: Path, *, title: str = ""):
         self.stop()
@@ -134,6 +145,8 @@ class PlayerView(tk.Frame):
             self.state_var.set("无法播放")
             self._show_message("未能启动内置播放器。请使用完整发行包重试。")
         self.screen.focus_set()
+        if self._fullscreen:
+            self.set_fullscreen(True)
         self._ensure_poll()
 
     @property
@@ -164,6 +177,7 @@ class PlayerView(tk.Frame):
             if time.monotonic() - self._last_state_at >= .1:
                 self._last_state_at = time.monotonic()
                 self._display_state(state)
+                self._update_fullscreen_controls(state)
         if engine is not None or self._retired:
             self._ensure_poll()
 
@@ -192,9 +206,13 @@ class PlayerView(tk.Frame):
         if self.engine is not None and getattr(self.engine, "native", False) and self._state:
             source_w, source_h = self._state.video_size
             if source_w > 0 and source_h > 0:
-                ratio = min(width / source_w, height / source_h)
-                shown_w, shown_h = round(source_w * ratio), round(source_h * ratio)
-                self.video_rect = ((width - shown_w) // 2, (height - shown_h) // 2, shown_w, shown_h)
+                available_w, available_h = self.viewport.winfo_width(), self.viewport.winfo_height()
+                ratio = min(available_w / source_w, available_h / source_h)
+                shown_w, shown_h = max(1, round(source_w * ratio)), max(1, round(source_h * ratio))
+                if (shown_w, shown_h) != self._native_surface_size:
+                    self._native_surface_size = shown_w, shown_h
+                    self.screen.place_configure(relwidth=0, relheight=0, width=shown_w, height=shown_h)
+                self.video_rect = (0, 0, shown_w, shown_h)
             return
         if self._last_image is None or min(width, height) < 2:
             return
@@ -243,11 +261,13 @@ class PlayerView(tk.Frame):
             self.engine.set_output_size(max(2, self.screen.winfo_width()), max(2, self.screen.winfo_height()))
 
     def toggle_pause(self):
+        self._fullscreen_activity()
         if self.engine is not None:
             state = self.engine.snapshot()
             self.engine.set_paused(not state.paused and state.status != "ended")
 
     def seek(self, seconds):
+        self._fullscreen_activity()
         if self.engine is not None and self.engine.snapshot().duration > 0:
             self.engine.seek(seconds)
 
@@ -308,6 +328,7 @@ class PlayerView(tk.Frame):
         return "break"
 
     def set_volume(self, volume):
+        self._fullscreen_activity()
         self._volume = max(0., min(1., float(volume)))
         self._muted = False
         if self.engine is not None:
@@ -320,6 +341,7 @@ class PlayerView(tk.Frame):
         return "break"
 
     def toggle_mute(self):
+        self._fullscreen_activity()
         self._muted = not self._muted
         if self.engine is not None:
             self.engine.set_muted(self._muted)
@@ -335,15 +357,59 @@ class PlayerView(tk.Frame):
         self.volume_canvas.create_line(7, 17, end, 17, fill=ui.emphasis(ui.BG), width=4)
         self.volume_canvas.create_oval(end - 4, 13, end + 4, 21, fill=ui.emphasis(ui.BG), outline="")
 
+    def _fullscreen_activity(self):
+        self._hud_activity_at = time.monotonic()
+        if self._fullscreen and self._fullscreen_controls is not None:
+            self.screen.configure(cursor="hand2")
+            self.viewport.configure(cursor="hand2")
+            self._fullscreen_controls.show()
+
+    def _update_fullscreen_controls(self, state):
+        overlay = self._fullscreen_controls
+        if not self._fullscreen or overlay is None:
+            return
+        if not self.winfo_viewable():
+            overlay.hide()
+            return
+        overlay.follow_video()
+        pointer = self.winfo_pointerxy()
+        moved = pointer != self._hud_pointer
+        self._hud_pointer = pointer
+        left, top = self.viewport.winfo_rootx(), self.viewport.winfo_rooty()
+        within_video = left <= pointer[0] < left + self.viewport.winfo_width() and top <= pointer[1] < top + self.viewport.winfo_height()
+        if moved and within_video:
+            self._fullscreen_activity()
+        overlay.update_playback(state)
+        if state.status != "playing" or state.paused:
+            overlay.show()
+            self.screen.configure(cursor="hand2")
+            self.viewport.configure(cursor="hand2")
+        elif (time.monotonic() - self._hud_activity_at >= 2.2 and not overlay.interacting
+              and not overlay.pointer_inside(*pointer)):
+            overlay.hide()
+            self.screen.configure(cursor="none")
+            self.viewport.configure(cursor="none")
+
     def set_fullscreen(self, enabled):
-        self._fullscreen = enabled
+        self._fullscreen = bool(enabled)
         if enabled:
             self.header.grid_remove()
+            self.controls.grid_remove()
+            if self._fullscreen_controls is None:
+                self._fullscreen_controls = FullscreenControls(self)
+            self._hud_pointer = self.winfo_pointerxy()
         else:
+            if self._fullscreen_controls is not None:
+                self._fullscreen_controls.destroy()
+                self._fullscreen_controls = None
             self.header.grid()
-        self.screen.grid_configure(padx=0 if enabled else 24)
+            self.controls.grid()
+            self.screen.configure(cursor="hand2")
+            self.viewport.configure(cursor="hand2")
+        self.viewport.grid_configure(padx=0 if enabled else 24)
         self.full_button.configure(text="退出全屏" if enabled else "全屏", icon="restore" if enabled else "fullscreen")
         self.screen.focus_set()
+        self._fullscreen_activity()
 
     def apply_theme(self):
         for token in (self._click_after, self._resize_after):
@@ -351,7 +417,7 @@ class PlayerView(tk.Frame):
                 self.after_cancel(token)
         self._click_after = self._resize_after = None
         for child in self.winfo_children():
-            if child is not self.screen:
+            if child is not self.viewport:
                 child.destroy()
         self.configure(bg=ui.BG)
         self._button_state = None
@@ -362,6 +428,12 @@ class PlayerView(tk.Frame):
             self._display_state(self._state)
 
     def stop(self):
+        if self._fullscreen_controls is not None:
+            self._fullscreen_controls.destroy()
+            self._fullscreen_controls = None
+        if self.screen.winfo_exists():
+            self.screen.configure(cursor="hand2")
+            self.viewport.configure(cursor="hand2")
         for name in ("_poll_after", "_click_after", "_resize_after"):
             token = getattr(self, name)
             if token is not None:

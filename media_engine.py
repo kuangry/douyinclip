@@ -239,6 +239,7 @@ class PlaybackEngine:
                     if size.cx <= 0 or size.cy <= 0:
                         raise ValueError('此文件没有可播放的视频画面。')
                     state = self.snapshot()
+                    call(29, (W.DWORD,), (0,))  # The Tk viewport fits this HWND to the source aspect ratio.
                     call(20, (C.c_float,), (state.volume,))
                     call(4 if state.paused else 3)
                     self._publish(duration=seconds(9), video_size=(size.cx, size.cy),
@@ -267,6 +268,7 @@ class PlaybackEngine:
                     call(23, (C.POINTER(W.BOOL),), (C.byref(actual_mute),))
                     self._publish(muted=bool(actual_mute.value))
                 if 'resize' in commands:
+                    call(29, (W.DWORD,), (0,))
                     call(32)
                 state = self.snapshot()
                 position = seconds(8)

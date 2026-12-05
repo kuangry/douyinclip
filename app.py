@@ -1278,7 +1278,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--smoke-popup", choices=("sort", "video", "themes"), help=argparse.SUPPRESS)
     parser.add_argument("--theme", choices=tuple(theme.id for theme in CATALOG), help="指定界面主题")
     parser.add_argument("--smoke-video", metavar="视频路径", help=argparse.SUPPRESS)
+    parser.add_argument("--smoke-fullscreen", action="store_true", help=argparse.SUPPRESS)
     arguments = parser.parse_args(argv)
+    if arguments.smoke_fullscreen and not arguments.smoke_video:
+        parser.error("--smoke-fullscreen requires --smoke-video")
     if arguments.smoke_video and not arguments.smoke_test:
         parser.error("--smoke-video requires --smoke-test")
     if arguments.smoke_popup and not arguments.smoke_test:
@@ -1298,8 +1301,9 @@ def main(argv: list[str] | None = None) -> int:
         started = time.monotonic()
         popup_preview = None
         playback_started = False
+        fullscreen_started = False
         def capture_and_close() -> None:
-            nonlocal result, popup_preview, playback_started
+            nonlocal result, popup_preview, playback_started, fullscreen_started
             if time.monotonic() - started < 0.8 or (not app.gallery.idle and time.monotonic() - started < 20):
                 root.after(100, capture_and_close)
                 return
@@ -1325,6 +1329,12 @@ def main(argv: list[str] | None = None) -> int:
                             raise RuntimeError("Embedded playback did not advance")
                         defer_capture = True
                         root.after(100, capture_and_close)
+                        return
+                    if arguments.smoke_fullscreen and not fullscreen_started:
+                        app._set_player_fullscreen(True)
+                        fullscreen_started = True
+                        defer_capture = True
+                        root.after(200, capture_and_close)
                         return
                     print(f"PLAYER_OK: native position={state.position:.3f}s, video={state.video_size}")
                 if arguments.smoke_popup and popup_preview is None:
@@ -1369,6 +1379,9 @@ def main(argv: list[str] | None = None) -> int:
                             root.attributes("-topmost", True)
                             root.lift()
                             root.update()
+                            if app.player and app.player._fullscreen_controls is not None:
+                                app.player._fullscreen_activity()
+                                root.update_idletasks()
                             image = ImageGrab.grab(bbox=(left, top, left + root.winfo_width(),
                                                         top + root.winfo_height()), all_screens=True)
                         if popup_preview is not None:

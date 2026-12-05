@@ -60,6 +60,9 @@ class EmbeddedPlayerTests(unittest.TestCase):
         self.root.withdraw()
         self.errors = []
         self.root.report_callback_exception = lambda *error: self.errors.append(error[1])
+        self.thumbnail_patch = patch.object(app.VideoLibrary, 'thumbnail', return_value=None)
+        self.thumbnail_patch.start()
+        self.addCleanup(self.thumbnail_patch.stop)
         with patch.object(app, '_read_settings', return_value={}):
             self.gui = app.DouyinClipApp(self.root, persist_settings=False,
                                         library_dir=Path(self.temp.name) / 'index')
@@ -80,6 +83,11 @@ class EmbeddedPlayerTests(unittest.TestCase):
             exists = False
         if exists:
             self.gui.close()
+        for worker in (self.gui.gallery._worker, self.gui.gallery._thumbnail_worker):
+            if worker is not None:
+                worker.join(timeout=3)
+                self.assertFalse(worker.is_alive(), 'Test library worker did not stop')
+        if exists:
             try:
                 self.root.update()
             except tk.TclError:
@@ -145,6 +153,26 @@ class EmbeddedPlayerTests(unittest.TestCase):
         self.assertLessEqual(width, player.screen.winfo_width())
         self.assertLessEqual(height, player.screen.winfo_height())
 
+    def test_fullscreen_overlay_controls_pause_seek_and_volume(self):
+        player = self.open()
+        self.gui._toggle_player_fullscreen()
+        self.root.update()
+        overlay = player._fullscreen_controls
+        overlay.update_playback(player.engine.snapshot())
+        def click(x, y):
+            overlay.canvas.event_generate("<ButtonPress-1>", x=round(x), y=y)
+            overlay.canvas.event_generate("<ButtonRelease-1>", x=round(x), y=y)
+            self.root.update()
+            overlay.update_playback(player.engine.snapshot())
+        click(38, 61)
+        self.assertTrue(player.engine.snapshot().paused)
+        click(24 + (overlay.winfo_width() - 48) * .5, 20)
+        self.assertAlmostEqual(player.engine.snapshot().position, 10., delta=.1)
+        click(overlay.winfo_width() - 192, 61)
+        self.assertAlmostEqual(player.engine.snapshot().volume, .5, delta=.02)
+        click(overlay.winfo_width() - 264, 61)
+        self.assertTrue(player.engine.snapshot().muted)
+
     def test_fullscreen_escape_and_return_release_player(self):
         player = self.open()
         engine = player.engine
@@ -152,9 +180,15 @@ class EmbeddedPlayerTests(unittest.TestCase):
         self.root.update()
         self.assertTrue(self.gui._player_fullscreen)
         self.assertFalse(self.gui.sidebar.winfo_ismapped())
+        self.assertFalse(player.controls.winfo_ismapped())
+        self.assertEqual(player.viewport.winfo_height(), self.root.winfo_height())
+        self.assertEqual(player.viewport.winfo_width(), self.root.winfo_width())
+        self.assertLess(float(player._fullscreen_controls.attributes("-alpha")), 1.)
         self.gui._player_key(SimpleNamespace(widget=player.screen, keysym='Escape', state=0))
         self.root.update()
         self.assertFalse(self.gui._player_fullscreen)
+        self.assertIsNone(player._fullscreen_controls)
+        self.assertTrue(player.controls.winfo_ismapped())
         self.assertEqual(self.gui._page, 'player')
         self.gui._player_key(SimpleNamespace(widget=player.screen, keysym='Escape', state=0))
         self.assertEqual(self.gui._page, 'library')
