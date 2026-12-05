@@ -1080,7 +1080,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--smoke-test", metavar="图片路径", help="构建界面、尝试截图后自动退出，不启动网络任务")
     parser.add_argument("--library-folder", metavar="目录", help="指定本次浏览的视频目录")
     parser.add_argument("--smoke-page", choices=("library", "download"), default="library")
+    parser.add_argument("--smoke-popup", choices=("sort", "video"), help=argparse.SUPPRESS)
     arguments = parser.parse_args(argv)
+    if arguments.smoke_popup and not arguments.smoke_test:
+        parser.error("--smoke-popup requires --smoke-test")
     _enable_windows_dpi_awareness()
     root = tk.Tk()
     app = DouyinClipApp(root, persist_settings=not bool(arguments.smoke_test))
@@ -1094,15 +1097,28 @@ def main(argv: list[str] | None = None) -> int:
     result = 0
     if arguments.smoke_test:
         started = time.monotonic()
+        popup_preview = None
         def capture_and_close() -> None:
-            nonlocal result
+            nonlocal result, popup_preview
             if time.monotonic() - started < 0.8 or (not app.gallery.idle and time.monotonic() - started < 20):
                 root.after(100, capture_and_close)
                 return
+            defer_capture = False
             try:
                 root.update_idletasks()
-                root.lift()
+                if popup_preview is None:
+                    root.lift()
                 root.update()
+                if arguments.smoke_popup and popup_preview is None:
+                    if arguments.smoke_popup == "sort":
+                        popup_preview = app.gallery._sort_popup()
+                    elif app.gallery.filtered:
+                        popup_preview = app.gallery._item_menu(app.gallery.filtered[0])
+                    else:
+                        raise RuntimeError("A video is required for the card popup preview")
+                    defer_capture = True
+                    root.after(150, capture_and_close)
+                    return
                 # Exercise the bundled optional backend when available.
                 try:
                     from yt_dlp import YoutubeDL
@@ -1121,16 +1137,37 @@ def main(argv: list[str] | None = None) -> int:
                     print("SMOKE_OK: GUI layout updated; Pillow unavailable, screenshot skipped.")
                 else:
                     left, top = root.winfo_rootx(), root.winfo_rooty()
-                    ImageGrab.grab(
-                        bbox=(left, top, left + root.winfo_width(), top + root.winfo_height()),
-                        all_screens=True,
-                    ).save(arguments.smoke_test)
+                    if os.name == "nt":
+                        import ctypes
+                        from ctypes import wintypes
+                        user32 = ctypes.WinDLL("user32")
+                        user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+                        user32.GetAncestor.restype = wintypes.HWND
+                        frame = user32.GetAncestor(root.winfo_id(), 2)
+                        image = ImageGrab.grab(window=frame)
+                        if popup_preview is not None:
+                            if not popup_preview.winfo_viewable():
+                                raise RuntimeError("Popup closed before its screenshot")
+                            popup_frame = user32.GetAncestor(popup_preview.winfo_id(), 2)
+                            popup_image = ImageGrab.grab(window=popup_frame)
+                            from PIL import Image, ImageDraw
+                            mask = Image.new("L", popup_image.size)
+                            ImageDraw.Draw(mask).rounded_rectangle(
+                                (0, 0, popup_image.width - 1, popup_image.height - 1), radius=12, fill=255)
+                            image.paste(popup_image, (popup_preview.winfo_rootx() - left,
+                                                     popup_preview.winfo_rooty() - top), mask)
+                    else:
+                        image = ImageGrab.grab(
+                            bbox=(left, top, left + root.winfo_width(), top + root.winfo_height()),
+                            all_screens=True)
+                    image.save(arguments.smoke_test)
                     print(f"SMOKE_OK: GUI {root.winfo_width()}x{root.winfo_height()}, screenshot saved.")
             except Exception as error:
                 result = 1
                 print("SMOKE_FAILED: " + _safe_message(error))
             finally:
-                app.close()
+                if not defer_capture:
+                    app.close()
         root.after(350, capture_and_close)
     root.mainloop()
     return result

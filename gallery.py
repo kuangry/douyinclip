@@ -14,7 +14,7 @@ from tkinter import font as tkfont
 
 from ui_theme import (BG as BACKGROUND, SURFACE, HOVER as SURFACE_HOVER, TEXT,
                       SECONDARY, MUTED, ACCENT, LINE as BORDER, FONT, SELECT,
-                      Button, icon_photo, icon_image, rounded_image)
+                      Button, MenuItem, PopupMenu, icon_photo, icon_image, rounded_image)
 
 from video_library import VideoEntry, VideoLibrary
 
@@ -72,7 +72,8 @@ class GalleryView(tk.Frame):
         self._layout_after: str | None = None
         self._filter_after: str | None = None
         self._notice_after: str | None = None
-        self._cards: dict[str, tuple[tk.Canvas, tk.Button, VideoEntry]] = {}
+        self._cards: dict[str, tuple[tk.Canvas, Button, VideoEntry]] = {}
+        self._menu_buttons: dict[str, Button] = {}
         self._photos: dict[str, ImageTk.PhotoImage] = {}
         self._cover_paths: dict[str, Path | None] = {}
         self._requested: set[str] = set()
@@ -202,14 +203,10 @@ class GalleryView(tk.Frame):
             self._scrollbar.grid()
 
     def _sort_popup(self):
-        menu = tk.Menu(self, tearoff=False, bg=SURFACE, fg=TEXT, activebackground=SELECT,
-                       activeforeground=ACCENT, bd=0, font=(FONT, 10))
-        for label in ("最近下载", "标题 A-Z", "文件大小"):
-            menu.add_command(label=label, command=lambda value=label: self._set_sort(value))
-        try:
-            menu.tk_popup(self.sort_menu.winfo_rootx(), self.sort_menu.winfo_rooty() + 44)
-        finally:
-            menu.grab_release()
+        items = [MenuItem(label, lambda value=label: self._set_sort(value),
+                          checked=label == self.sort_var.get())
+                 for label in ("最近下载", "标题 A-Z", "文件大小")]
+        return PopupMenu(self, items, width=180).show(self.sort_menu)
 
     def _set_sort(self, value):
         self.sort_var.set(value)
@@ -314,6 +311,7 @@ class GalleryView(tk.Frame):
         for canvas, _, _ in self._cards.values():
             canvas.master.destroy()
         self._cards.clear()
+        self._menu_buttons.clear()
         self._photos.clear()
         self.empty_frame.grid_forget()
         self.more_button.grid_forget()
@@ -383,6 +381,7 @@ class GalleryView(tk.Frame):
         menu = Button(text_area, icon="more", variant="icon", width=28, height=28,
                       command=lambda item=entry: self._item_menu(item))
         menu.place(x=width - 28, y=51)
+        self._menu_buttons[key] = menu
         self._cards[key] = (cover, favorite, entry)
         self._paint_cover(key, self._cover_paths.get(key))
         if key not in self._cover_paths and key not in self._requested:
@@ -461,16 +460,19 @@ class GalleryView(tk.Frame):
             cover.create_text(width - 12, height - 17, text=duration, font=(FONT, 9), fill=TEXT, anchor="e")
 
     def _item_menu(self, entry):
-        menu = tk.Menu(self, tearoff=False, bg=SURFACE, fg=TEXT, activebackground=SELECT, activeforeground=ACCENT,
-                       font=(FONT, 10))
-        menu.add_command(label="播放视频", command=lambda: self.play(entry))
-        menu.add_command(label="取消收藏" if entry.favorite else "标记收藏", command=lambda: self.toggle_favorite(entry))
-        menu.add_command(label="打开所在文件夹", command=lambda: self.open_location(entry))
-        menu.add_command(label="复制文件路径", command=lambda: self.copy_path(entry))
-        try:
-            menu.tk_popup(self.winfo_pointerx(), self.winfo_pointery())
-        finally:
-            menu.grab_release()
+        items = [
+            MenuItem("播放视频", lambda: self.play(entry), icon="play"),
+            MenuItem("取消收藏" if entry.favorite else "标记收藏",
+                     lambda: self.toggle_favorite(entry), icon="star_fill" if entry.favorite else "star"),
+            None,
+            MenuItem("打开所在文件夹", lambda: self.open_location(entry), icon="folder"),
+            MenuItem("复制文件路径", lambda: self.copy_path(entry), icon="clipboard"),
+        ]
+        menu = PopupMenu(self, items, width=216)
+        anchor = self._menu_buttons.get(entry.key)
+        if anchor is not None:
+            return menu.show(anchor)
+        return menu.show(x=self.winfo_pointerx(), y=self.winfo_pointery())
 
     def play(self, entry):
         import os
@@ -654,6 +656,9 @@ class GalleryView(tk.Frame):
         if self._closed:
             return
         self._closed = True
+        popup = getattr(self.winfo_toplevel(), "_theme_popup", None)
+        if popup is not None:
+            popup.close(restore_focus=False)
         self._stop.set()
         self._scan_cancel.set()
         for token in (self._poll_after, self._layout_after, self._filter_after, self._notice_after):

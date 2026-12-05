@@ -12,7 +12,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent
 SOURCE_FILES = (
     "app.py", "douyin_core.py", "gallery.py", "video_library.py", "thumbnailer.py", "ui_theme.py",
-    "test_core.py", "test_app.py", "test_package.py", "test_library.py", "test_gallery.py",
+    "test_core.py", "test_app.py", "test_package.py", "test_library.py", "test_gallery.py", "test_theme.py",
     "prepare_assets.py", "requirements.txt", "requirements-build.txt",
     "启动源码版.cmd", "README.md", "THIRD_PARTY_NOTICES.md", "LICENSE",
     "package_release.py",

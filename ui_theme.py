@@ -1,8 +1,10 @@
 """Shared graphite/mint visual language for the desktop interface."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import lru_cache
 import math
+import os
 import tkinter as tk
 from tkinter import font as tkfont
 from typing import Callable
@@ -24,7 +26,7 @@ SELECT = "#263D30"
 ERROR = "#F1A49B"
 SUCCESS = "#A7DDB6"
 FONT = "Microsoft YaHei UI"
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 
 def font(size: int = 10, weight: str = "normal") -> tuple:
@@ -302,3 +304,288 @@ class Panel(tk.Frame):
                                                      self._fill, self.cget("bg")), master=self)
         self._canvas.delete("all")
         self._canvas.create_image(0, 0, image=self._image, anchor="nw")
+
+
+@dataclass(frozen=True)
+class MenuItem:
+    label: str
+    command: Callable[[], None]
+    icon: str | None = None
+    checked: bool = False
+    enabled: bool = True
+
+
+class PopupMenu(tk.Toplevel):
+    """A single transient menu with native rounded clipping on Windows."""
+    def __init__(self, parent: tk.Misc, items: list[MenuItem | None], *, width: int = 208):
+        self._owner = parent.winfo_toplevel()
+        previous = getattr(self._owner, "_theme_popup", None)
+        if previous is not None:
+            previous.close(restore_focus=False)
+        super().__init__(self._owner, bg=SURFACE, borderwidth=0, highlightthickness=0)
+        self.withdraw()
+        self.overrideredirect(True)
+        self.transient(self._owner)
+        self.attributes("-topmost", self._owner.attributes("-topmost"))
+        self.items = list(items)
+        self._closed = False
+        self._anchor: tk.Misc | None = None
+        self._bindings: list[tuple[tk.Misc, str, str]] = []
+        self._focus_after = None
+        self._previous_grab = None
+        self._pressed = -1
+        self._active = next((i for i, item in enumerate(items) if item and item.enabled and item.checked),
+                            next((i for i, item in enumerate(items) if item and item.enabled), -1))
+        measure = tkfont.Font(self, font=font(10)).measure
+        self._width = max(width, max((measure(item.label) + 86 for item in items if item), default=width))
+        self._rows: list[tuple[int, int, int]] = []
+        y = 8
+        for index, item in enumerate(items):
+            self._rows.append((index, y, y + (9 if item is None else 38)))
+            y = self._rows[-1][2]
+        self._height = y + 8
+        self.canvas = tk.Canvas(self, bg=SURFACE, width=self._width, height=self._height,
+                                borderwidth=0, highlightthickness=0, takefocus=True)
+        self.canvas.pack()
+        self._images = []
+        self.bind("<Motion>", self._motion)
+        self.bind("<Leave>", self._leave)
+        self.bind("<ButtonPress-1>", self._mouse_down)
+        self.bind("<ButtonRelease-1>", self._mouse_up)
+        self.bind("<ButtonPress-3>", lambda _event: self.close())
+        self.bind("<Escape>", lambda _event: self.close())
+        self.bind("<Tab>", lambda _event: self.close())
+        self.bind("<Up>", lambda _event: self._step(-1))
+        self.bind("<Down>", lambda _event: self._step(1))
+        self.bind("<Home>", lambda _event: self._edge(False))
+        self.bind("<End>", lambda _event: self._edge(True))
+        for sequence in ("<Return>", "<KP_Enter>", "<space>"):
+            self.bind(sequence, lambda _event: self._invoke(self._active))
+        self.bind("<MouseWheel>", lambda _event: self.close())
+        self.bind("<FocusOut>", self._lost_focus)
+        self._owner._theme_popup = self
+        self._draw()
+
+    def _draw(self):
+        if self._closed:
+            return
+        self.canvas.delete("all")
+        self._images.clear()
+        background = ImageTk.PhotoImage(rounded_image(self._width, self._height, 12,
+                                                      SURFACE, BG, LINE), master=self)
+        self._images.append(background)
+        self.canvas.create_image(0, 0, image=background, anchor="nw")
+        for index, top, bottom in self._rows:
+            item = self.items[index]
+            if item is None:
+                self.canvas.create_line(16, top + 4, self._width - 16, top + 4, fill=LINE)
+                continue
+            active = index == self._active and item.enabled
+            ink = ACCENT if item.checked else TEXT if active else SECONDARY
+            if not item.enabled:
+                ink = MUTED
+            if active:
+                highlight = ImageTk.PhotoImage(rounded_image(self._width - 16, 36, 7,
+                                                             SELECT, SURFACE), master=self)
+                self._images.append(highlight)
+                self.canvas.create_image(8, top + 1, image=highlight, anchor="nw")
+            if item.icon:
+                icon = icon_photo(self, item.icon, 17, ink)
+                self._images.append(icon)
+                self.canvas.create_image(26, (top + bottom) / 2, image=icon)
+            self.canvas.create_text(46 if item.icon else 18, (top + bottom) / 2,
+                                    text=item.label, anchor="w", fill=ink, font=font(10))
+            if item.checked:
+                check = icon_photo(self, "check", 15, ACCENT)
+                self._images.append(check)
+                self.canvas.create_image(self._width - 23, (top + bottom) / 2, image=check)
+
+    def _index_at(self, event) -> int:
+        x = event.x_root - self.winfo_rootx()
+        y = event.y_root - self.winfo_rooty()
+        if not 8 <= x < self._width - 8:
+            return -1
+        for index, top, bottom in self._rows:
+            item = self.items[index]
+            if top <= y < bottom and item is not None and item.enabled:
+                return index
+        return -1
+
+    def _motion(self, event):
+        index = self._index_at(event)
+        self.canvas.configure(cursor="hand2" if index >= 0 else "arrow")
+        if index != self._active:
+            self._active = index
+            self._draw()
+
+    def _leave(self, _event):
+        self._active = -1
+        self._draw()
+
+    def _mouse_down(self, event):
+        x = event.x_root - self.winfo_rootx()
+        y = event.y_root - self.winfo_rooty()
+        if not (0 <= x < self._width and 0 <= y < self._height):
+            self.close()
+            return "break"
+        self._pressed = self._index_at(event)
+        return "break"
+
+    def _mouse_up(self, event):
+        index = self._index_at(event)
+        if index >= 0 and index == self._pressed:
+            self._invoke(index)
+        self._pressed = -1
+        return "break"
+
+    def _step(self, delta):
+        enabled = [i for i, item in enumerate(self.items) if item and item.enabled]
+        if enabled:
+            position = enabled.index(self._active) if self._active in enabled else (-1 if delta > 0 else 0)
+            self._active = enabled[(position + delta) % len(enabled)]
+            self._draw()
+        return "break"
+
+    def _edge(self, end):
+        enabled = [i for i, item in enumerate(self.items) if item and item.enabled]
+        if enabled:
+            self._active = enabled[-1 if end else 0]
+            self._draw()
+        return "break"
+
+    def _invoke(self, index):
+        if self._closed or not 0 <= index < len(self.items):
+            return "break"
+        item = self.items[index]
+        if item is not None and item.enabled:
+            self.close()
+            item.command()
+        return "break"
+
+    def _watch(self, widget, sequence, callback):
+        token = widget.bind(sequence, callback, add="+")
+        self._bindings.append((widget, sequence, token))
+
+    def _owner_configured(self, event):
+        if event.widget is self._owner:
+            geometry = (self._owner.winfo_rootx(), self._owner.winfo_rooty(),
+                        self._owner.winfo_width(), self._owner.winfo_height())
+            if geometry != self._owner_geometry:
+                self.close()
+
+    def _lost_focus(self, _event):
+        if not self._closed and self._focus_after is None:
+            self._focus_after = self.after_idle(self._check_focus)
+
+    def _check_focus(self):
+        self._focus_after = None
+        if not self._closed:
+            focused = self.focus_get()
+            if focused is None or focused.winfo_toplevel() is not self:
+                self.close(restore_focus=False)
+
+    def _work_area(self, x, y):
+        fallback = (self.winfo_vrootx(), self.winfo_vrooty(),
+                    self.winfo_vrootx() + self.winfo_vrootwidth(),
+                    self.winfo_vrooty() + self.winfo_vrootheight())
+        if os.name != "nt":
+            return fallback
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class MonitorInfo(ctypes.Structure):
+                _fields_ = [("size", wintypes.DWORD), ("monitor", wintypes.RECT),
+                            ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+
+            user32 = ctypes.WinDLL("user32")
+            user32.MonitorFromRect.argtypes = [ctypes.POINTER(wintypes.RECT), wintypes.DWORD]
+            user32.MonitorFromRect.restype = wintypes.HANDLE
+            user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MonitorInfo)]
+            user32.GetMonitorInfoW.restype = wintypes.BOOL
+            point = wintypes.RECT(x, y, x + 1, y + 1)
+            info = MonitorInfo()
+            info.size = ctypes.sizeof(info)
+            monitor = user32.MonitorFromRect(ctypes.byref(point), 2)
+            if user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+                return info.work.left, info.work.top, info.work.right, info.work.bottom
+        except (OSError, AttributeError):
+            pass
+        return fallback
+
+    def _round_native_frame(self):
+        if os.name != "nt":
+            return
+        import ctypes
+        from ctypes import wintypes
+        try:
+            user32 = ctypes.WinDLL("user32")
+            gdi32 = ctypes.WinDLL("gdi32")
+            user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+            user32.GetAncestor.restype = wintypes.HWND
+            user32.SetWindowRgn.argtypes = [wintypes.HWND, wintypes.HANDLE, wintypes.BOOL]
+            user32.SetWindowRgn.restype = ctypes.c_int
+            gdi32.CreateRoundRectRgn.argtypes = [ctypes.c_int] * 6
+            gdi32.CreateRoundRectRgn.restype = wintypes.HANDLE
+            gdi32.DeleteObject.argtypes = [wintypes.HANDLE]
+            region = gdi32.CreateRoundRectRgn(0, 0, self._width + 1, self._height + 1, 24, 24)
+            if region and not user32.SetWindowRgn(user32.GetAncestor(self.winfo_id(), 2), region, True):
+                # A successful SetWindowRgn transfers region ownership to Windows.
+                gdi32.DeleteObject(region)
+        except (OSError, AttributeError):
+            pass
+
+    def show(self, anchor: tk.Misc | None = None, *, x: int | None = None,
+             y: int | None = None, align: str = "right"):
+        self._anchor = anchor
+        if anchor is not None:
+            x = anchor.winfo_rootx() + (anchor.winfo_width() - self._width if align == "right" else 0)
+            y = anchor.winfo_rooty() + anchor.winfo_height() + 7
+        if x is None or y is None:
+            raise ValueError("A popup needs an anchor or screen coordinates")
+        left, top, right, bottom = self._work_area(x, y)
+        if anchor is not None and y + self._height > bottom - 8:
+            y = anchor.winfo_rooty() - self._height - 7
+        x = max(left + 8, min(x, right - self._width - 8))
+        y = max(top + 8, min(y, bottom - self._height - 8))
+        self.geometry(f"{self._width}x{self._height}{x:+d}{y:+d}")
+        self.update_idletasks()
+        self._round_native_frame()
+        self.deiconify()
+        self.lift()
+        self._previous_grab = self.grab_current()
+        self.grab_set()
+        self.canvas.focus_force()
+        self._owner_geometry = (self._owner.winfo_rootx(), self._owner.winfo_rooty(),
+                                self._owner.winfo_width(), self._owner.winfo_height())
+        self._watch(self._owner, "<Configure>", self._owner_configured)
+        self._watch(self._owner, "<Unmap>", lambda event: self.close(restore_focus=False)
+                    if event.widget is self._owner else None)
+        if anchor is not None:
+            self._watch(anchor, "<Destroy>", lambda _event: self.close(restore_focus=False))
+        return self
+
+    def close(self, *, restore_focus=True):
+        if self._closed:
+            return
+        self._closed = True
+        if self._focus_after is not None:
+            self.after_cancel(self._focus_after)
+        for widget, sequence, token in self._bindings:
+            try:
+                widget.unbind(sequence, token)
+            except tk.TclError:
+                pass
+        self._bindings.clear()
+        try:
+            if self.grab_current() is self:
+                self.grab_release()
+            if self._previous_grab is not None and self._previous_grab.winfo_exists():
+                self._previous_grab.grab_set()
+            if restore_focus and self._anchor is not None and self._anchor.winfo_exists():
+                self._anchor.focus_set()
+        except tk.TclError:
+            pass
+        if getattr(self._owner, "_theme_popup", None) is self:
+            self._owner._theme_popup = None
+        self.destroy()
