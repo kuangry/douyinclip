@@ -2,18 +2,18 @@
 
 Windows 中文桌面工具：以本地视频封面库为主界面，可搜索、按文件夹浏览及收藏；下载页保留原有抖音分享解析和视频保存功能。
 
-[下载 Windows 版](https://github.com/kuangry/douyinclip/releases/latest) · [v1.1.0 视频库版](https://github.com/kuangry/douyinclip/releases/tag/v1.1.0)
+[下载 Windows 版](https://github.com/kuangry/douyinclip/releases/latest) · [v1.1.1 深色标题栏版](https://github.com/kuangry/douyinclip/releases/tag/v1.1.1)
 
 ## 直接使用
 
-1. 从 Release 下载 `DouyinClip-v1.1.0-Windows.zip`，解压后双击「抖音视频提取.exe」。无需安装 Python。
+1. 从 Release 下载 `DouyinClip-v1.1.1-Windows.zip`，解压后双击「抖音视频提取.exe」。无需安装 Python。
 2. 首次进入「我的视频」封面墙。选择已保存视频的目录，即可按封面浏览并点击播放。
 3. 新下载时点击左侧「下载视频」，粘贴抖音分享内容，选择保存目录后点击「解析并下载」。
 4. 下载完成自动返回视频库。卡片右上角 ☆ 可收藏，左侧「我的收藏」集中查看；默认目录为当前用户的 `Downloads\抖音视频`。
 
 支持 `v.douyin.com` 短链接、`www.douyin.com/video/编号`、`iesdouyin.com/share/video/编号`、网页 `modal_id` 链接，也可以直接粘贴视频编号。一次处理一个视频。图片作品、直播、私密内容、分段/加密视频不在本版本支持范围内。
 
-窗口大小可调整；较小屏幕可以向下滚动。快捷键 Ctrl+Enter 开始下载。取消会中断已建立响应的读取并清理临时文件；若还在 DNS 查询、连接或等待响应头，需要等待当前请求返回或超时。关闭窗口后程序会等待后台清理完成再退出。重名视频自动加编号，不覆盖旧文件。
+窗口使用与视频库协调的深色原生标题栏，保留系统拖动、最小化、最大化和关闭操作。窗口大小可调整；较小屏幕可以向下滚动。快捷键 Ctrl+Enter 开始下载。取消会中断已建立响应的读取并清理临时文件；若还在 DNS 查询、连接或等待响应头，需要等待当前请求返回或超时。关闭窗口后程序会等待后台清理完成再退出。重名视频自动加编号，不覆盖旧文件。
 
 ## 视频库主界面
 

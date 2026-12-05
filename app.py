@@ -206,6 +206,8 @@ class DouyinClipApp:
         self.root.minsize(900, 650)
         self.root.configure(background=BG)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
+        self.root.bind("<Map>", lambda event: _style_windows_titlebar(self.root.winfo_id())
+                       if event.widget is self.root else None, add="+")
         self._configure_styles()
         self._build_ui()
         self.cookie_var.trace_add("write", self._cookie_changed)
@@ -298,7 +300,7 @@ class DouyinClipApp:
         tk.Button(bottom, text="打开目录  ↗", command=self.open_folder, font=(FONT, 9), fg="#F5CF54",
                   bg="#191A20", activebackground="#303039", activeforeground="#F5CF54", relief="flat",
                   borderwidth=0, cursor="hand2", padx=0, anchor="w").pack(anchor="w")
-        tk.Label(bottom, text="v1.1.0  ·  本地保存", fg="#656975", bg="#191A20", font=(FONT, 8)).pack(anchor="w", pady=(20, 0))
+        tk.Label(bottom, text="v1.1.1  ·  本地保存", fg="#656975", bg="#191A20", font=(FONT, 8)).pack(anchor="w", pady=(20, 0))
         self._pages = tk.Frame(shell, bg="#111216")
         self._pages.grid(row=0, column=1, sticky="nsew")
         self._pages.rowconfigure(0, weight=1)
@@ -947,6 +949,51 @@ class DouyinClipApp:
         self.root.destroy()
         if self._temporary_library is not None:
             self._temporary_library.cleanup()
+
+
+def _style_windows_titlebar(window_id: int) -> None:
+    """Match the native frame to the library while retaining OS window controls."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32")
+        dwmapi = ctypes.WinDLL("dwmapi")
+        user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+        user32.GetAncestor.restype = wintypes.HWND
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.SendMessageW.restype = ctypes.c_ssize_t
+        user32.RedrawWindow.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.HANDLE, wintypes.UINT]
+        user32.RedrawWindow.restype = wintypes.BOOL
+        dwmapi.DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD,
+                                                ctypes.c_void_p, wintypes.DWORD]
+        dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
+        # Tk exposes its client HWND; native caption attributes belong to the
+        # outermost frame, whose handle can change when the window is remapped.
+        hwnd = user32.GetAncestor(window_id, 2)  # GA_ROOT
+        if not hwnd:
+            return
+        dark = wintypes.BOOL(True)
+        for attribute in (20, 19):  # current and older Windows 10 dark-mode IDs
+            if dwmapi.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(dark), ctypes.sizeof(dark)) == 0:
+                break
+        else:
+            return
+        if sys.getwindowsversion().build >= 22000:
+            for attribute, color in ((35, 0x00161211), (36, 0x00F5F4F4), (34, 0x00161211)):
+                value = wintypes.DWORD(color)
+                dwmapi.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(value), ctypes.sizeof(value))
+        # Windows 10 may accept the attribute yet leave a white caption until
+        # a non-client activation repaint. Preserve the current activation.
+        active = user32.GetForegroundWindow() == hwnd
+        user32.SendMessageW(hwnd, 0x0086, int(not active), 0)  # WM_NCACTIVATE
+        user32.SendMessageW(hwnd, 0x0086, int(active), 0)
+        user32.RedrawWindow(hwnd, None, None, 0x0501)  # FRAME | UPDATENOW | INVALIDATE
+    except (ImportError, AttributeError, OSError):
+        pass
 
 
 def _enable_windows_dpi_awareness() -> None:
