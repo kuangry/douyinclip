@@ -56,7 +56,7 @@ public final class MainActivity extends Activity {
     private int tab, themeIndex;
     private volatile int generation;
     private volatile boolean destroyed;
-    private boolean receiverRegistered;
+    private boolean receiverRegistered, openingFeed;
     private String shareText = "", query = "";
     private int bg, surface, text, muted, accent, accentText;
     private final Runnable filter = this::renderCards;
@@ -262,8 +262,39 @@ public final class MainActivity extends Activity {
         line.addView(star, lp(dp(44), dp(44))); card.addView(line); return card;
     }
 
+    private List<LibraryStore.Item> visibleItems() {
+        List<LibraryStore.Item> visible = new ArrayList<>();
+        String wanted = query.trim().toLowerCase(Locale.ROOT);
+        for (LibraryStore.Item entry : items) {
+            if ((tab != 1 || entry.favorite)
+                    && (wanted.isEmpty() || (entry.title + " " + entry.author).toLowerCase(Locale.ROOT).contains(wanted))) {
+                visible.add(entry);
+            }
+        }
+        return visible;
+    }
     public void openItem(LibraryStore.Item item) {
-        startActivity(new Intent(this, PlayerActivity.class).putExtra("video_uri", item.uri).putExtra("video_title", item.title));
+        if (destroyed || openingFeed || item == null) return;
+        openingFeed = true;
+        rememberPage();
+        List<LibraryStore.Item> queue = visibleItems();
+        boolean containsSelected = false;
+        for (LibraryStore.Item entry : queue) if (entry.uri.equals(item.uri)) { containsSelected = true; break; }
+        if (!containsSelected) queue.add(0, item);
+        final String selected = item.uri;
+        final String label = tab == 1 ? "我的收藏" : "我的视频";
+        toast("正在打开视频流…");
+        mediaWork.execute(() -> {
+            try {
+                Intent intent = PlaybackQueue.intent(this, queue, selected, label);
+                handler.post(() -> {
+                    if (!destroyed && !isFinishing() && hasWindowFocus()) startActivity(intent);
+                    else openingFeed = false;
+                });
+            } catch (Exception error) {
+                handler.post(() -> { openingFeed = false; if (!destroyed) toast(error.getMessage() == null ? "无法打开此播放列表。" : error.getMessage()); });
+            }
+        });
     }
     private void itemMenu(LibraryStore.Item item) {
         new AlertDialog.Builder(this).setTitle(item.title).setItems(new String[]{"在应用内播放", item.favorite ? "取消收藏" : "收藏视频", "分享视频", "移出视频库"}, (dialog, index) -> {
@@ -356,7 +387,7 @@ public final class MainActivity extends Activity {
         page.addView(label("分享链接导入", 17, text, true)); gap(8);
         page.addView(label("可在抖音中复制链接后粘贴，或通过系统分享菜单将文字发送到 DouyinClip。只在你点击“解析并下载”后开始请求。", 14, muted, false)); gap(24);
         page.addView(label("关于 DouyinClip", 17, text, true)); gap(8);
-        page.addView(label("安卓预览版 0.2.0 · Android 10+\n本地解析与保存，使用安卓自带播放器。视频兼容性以系统解码支持为准。", 14, muted, false)); gap(20);
+        page.addView(label("安卓预览版 0.3.0 · Android 10+\n本地解析与保存，使用安卓自带播放器。视频兼容性以系统解码支持为准。", 14, muted, false)); gap(20);
         Button source = button("查看开源手机分支", false); source.setOnClickListener(view -> {
             try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/kuangry/douyinclip/tree/mobile"))); }
             catch (android.content.ActivityNotFoundException missing) { toast("请在浏览器打开 github.com/kuangry/douyinclip/tree/mobile"); }
@@ -386,6 +417,7 @@ public final class MainActivity extends Activity {
         if (shareInput != null) shareText = shareInput.getText().toString();
         setIntent(intent); receiveIntent(intent); buildShell();
     }
+    @Override protected void onResume() { super.onResume(); openingFeed = false; }
     @Override protected void onStart() {
         super.onStart();
         if (!receiverRegistered) {

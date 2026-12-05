@@ -1,9 +1,12 @@
 package com.douyinclip.mobile;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Context;
-import android.content.res.Configuration;
+import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
@@ -24,18 +27,16 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
-import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.KeyEvent;
-import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -44,60 +45,46 @@ import android.window.OnBackInvokedDispatcher;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.Locale;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
-/** Local-only player. All playback, surface and UI state is owned by this Activity. */
-public class PlayerActivity extends Activity implements TextureView.SurfaceTextureListener {
-    private static final int PANEL = Color.argb(190, 17, 22, 29);
-    private static final int TEXT = Color.rgb(245, 247, 250);
-    private static final int MUTED = Color.rgb(190, 200, 213);
-    private static final int ACCENT = Color.rgb(102, 221, 198);
+/** Local vertical feed. Exactly one MediaPlayer belongs to the current page. */
+public class PlayerActivity extends Activity {
+    private static final int WHITE = Color.rgb(250, 250, 250);
+    private static final int SOFT = Color.rgb(206, 208, 213);
+    private static final int HEART = Color.rgb(255, 76, 107);
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService thumbnails = Executors.newFixedThreadPool(2);
+    private final ExecutorService writes = Executors.newSingleThreadExecutor();
+    private final List<Future<?>> thumbnailTasks = new ArrayList<>();
+    private final Map<String, Boolean> favorites = new HashMap<>();
+    private List<LibraryStore.Item> items = Collections.emptyList();
+    private LibraryStore library;
     private FrameLayout root;
-    private TextureView texture;
-    private LinearLayout header;
-    private LinearLayout controls;
-    private TextView status;
-    private TextView clock;
-    private TextView volumeLabel;
-    private Button playButton;
-    private Button muteButton;
-    private Button fullButton;
-    private Button replayButton;
+    private FeedPager pager;
+    private FrameLayout topShade, bottomShade;
+    private LinearLayout header, bottom, metadata, actions;
+    private TextView positionView, titleView, authorView, hint, error, pause, favorite, mute;
+    private TextView heartFlash;
     private SeekBar timeline;
-    private SeekBar volumeBar;
-    private GestureDetector gestures;
+    private Page currentPage;
     private MediaPlayer player;
     private Surface surface;
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
     private OnBackInvokedCallback backCallback;
-    private Uri videoUri;
-    private boolean prepared;
-    private boolean destroyed;
-    private boolean active;
-    private boolean playWhenReady = true;
-    private boolean resumeAfterSurface;
-    private boolean completed;
-    private boolean failed;
-    private boolean dragging;
-    private boolean volumeDragging;
-    private boolean resumeAfterSeek;
-    private boolean fullscreen;
-    private boolean controlsVisible = true;
-    private boolean muted;
-    private boolean hasFocus;
-    private float volume = 0.8f;
-    private int savedPosition;
-    private int duration;
-    private int videoWidth;
-    private int videoHeight;
+    private boolean prepared, muted, destroyed;
+    private boolean active, playWhenReady = true, hasFocus, failed, seeking, resumeAfterSeek, playIntentBeforeStop;
+    private float volume = .8f;
+    private int currentIndex, savedPosition, duration, videoWidth, videoHeight, generation;
+    private String queueLabel = "本地视频";
 
-    private final Runnable hideControls = new Runnable() {
-        @Override public void run() {
-            if (isPlaying() && !dragging && !volumeDragging) setControlsVisible(false);
-        }
-    };
     private final Runnable progressTick = new Runnable() {
         @Override public void run() {
             if (destroyed || !active) return;
@@ -105,16 +92,14 @@ public class PlayerActivity extends Activity implements TextureView.SurfaceTextu
             handler.postDelayed(this, 250);
         }
     };
-    private final AudioManager.OnAudioFocusChangeListener focusListener =
-            new AudioManager.OnAudioFocusChangeListener() {
-        @Override public void onAudioFocusChange(int change) {
-            if (change == AudioManager.AUDIOFOCUS_LOSS
-                    || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
-                    || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-                // A phone call or another app must never leave this video audibly playing.
-                hasFocus = false;
-                pausePlayback();
-            }
+    private final Runnable restoreHint = () -> {
+        if (hint != null) hint.setText(items.size() > 1 ? "上滑下一条 · 双击收藏" : "点按暂停 · 双击收藏");
+    };
+    private final AudioManager.OnAudioFocusChangeListener focusListener = change -> {
+        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            hasFocus = false;
+            pausePlayback();
         }
     };
 
@@ -122,737 +107,662 @@ public class PlayerActivity extends Activity implements TextureView.SurfaceTextu
         super.onCreate(state);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(false);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
-        if (state != null) {
-            savedPosition = state.getInt("position", 0);
-            volume = state.getFloat("volume", 0.8f);
-            muted = state.getBoolean("muted", false);
-            fullscreen = state.getBoolean("fullscreen", false);
-            playWhenReady = state.getBoolean("playing", false);
-        }
+        else getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
+        library = new LibraryStore(this);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-        AudioAttributes attributes = new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build();
         focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(attributes).setOnAudioFocusChangeListener(focusListener, handler)
+                .setAudioAttributes(audioAttributes()).setOnAudioFocusChangeListener(focusListener, handler)
                 .setWillPauseWhenDucked(true).build();
+        String loadError = null;
+        try {
+            PlaybackQueue queue = PlaybackQueue.load(this, getIntent());
+            items = queue.items;
+            currentIndex = Math.max(0, Math.min(queue.startIndex, items.size() - 1));
+            if (!TextUtils.isEmpty(queue.label)) queueLabel = queue.label;
+            for (LibraryStore.Item local : library.all()) favorites.put(local.uri, local.favorite);
+        } catch (Exception exception) {
+            loadError = "无法打开视频列表\n请返回媒体库重新选择。";
+        }
+        if (state != null) {
+            currentIndex = Math.max(0, Math.min(state.getInt("index", currentIndex), items.size() - 1));
+            String selected = state.getString("currentUri");
+            for (int i = 0; i < items.size(); i++) if (items.get(i).uri.equals(selected)) currentIndex = i;
+            savedPosition = state.getInt("position", 0);
+            playWhenReady = !state.getBoolean("paused", false);
+            muted = state.getBoolean("muted", false);
+            volume = state.getFloat("volume", .8f);
+            String favoriteUri = state.getString("favorite_uri");
+            if (favoriteUri != null) favorites.put(favoriteUri, state.getBoolean("favorite_value"));
+        }
         buildViews();
-        applyFullscreen();
         if (Build.VERSION.SDK_INT >= 33) {
-            backCallback = new OnBackInvokedCallback() {
-                @Override public void onBackInvoked() { handleBack(); }
-            };
+            backCallback = this::finish;
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
         }
-        try {
-            videoUri = validatedUri(getIntent().getStringExtra("video_uri"));
-        } catch (Exception exception) {
-            fail("无法打开视频\n请选择媒体库中的本地视频。");
-        }
+        if (items.isEmpty()) {
+            fail(loadError == null ? "列表中没有可播放的视频\n请返回媒体库重新选择。" : loadError);
+        } else bindPages();
     }
 
     private void buildViews() {
         root = new FrameLayout(this);
-        root.setBackgroundColor(Color.rgb(6, 9, 13));
-        texture = new TextureView(this);
-        texture.setSurfaceTextureListener(this);
-        root.addView(texture, new FrameLayout.LayoutParams(-1, -1));
-        gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-            @Override public boolean onDown(MotionEvent event) { return true; }
-            @Override public boolean onSingleTapConfirmed(MotionEvent event) {
-                setControlsVisible(!controlsVisible || !isPlaying());
-                scheduleHide();
-                return true;
-            }
-            @Override public boolean onDoubleTap(MotionEvent event) {
-                toggleFullscreen();
-                return true;
+        root.setBackgroundColor(Color.BLACK);
+        pager = new FeedPager(this, new FeedPager.Listener() {
+            @Override public void onPage(int index) { moveTo(index); }
+            @Override public void onBoundary(boolean first) { showHint(first ? "已经是第一条" : "已经是最后一条"); }
+            @Override public void onTap() { if (active) togglePlayback(); }
+            @Override public void onDoubleTap(float x, float y) {
+                if (!active) return;
+                setFavorite(true);
+                animateHeart(x, y);
             }
         });
-        texture.setOnTouchListener(new View.OnTouchListener() {
-            @Override public boolean onTouch(View view, MotionEvent event) {
-                return gestures.onTouchEvent(event);
-            }
-        });
-        status = text("正在打开视频…", 16, TEXT);
-        status.setGravity(Gravity.CENTER);
-        status.setPadding(dp(24), dp(18), dp(24), dp(18));
-        status.setBackground(panel(16));
-        status.setClickable(false);
-        FrameLayout.LayoutParams messageParams = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER);
-        messageParams.setMargins(dp(24), dp(24), dp(24), dp(24));
-        root.addView(status, messageParams);
-
+        root.addView(pager, new FrameLayout.LayoutParams(-1, -1));
+        topShade = new FrameLayout(this);
+        topShade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xb8000000, 0x00000000}));
+        root.addView(topShade, new FrameLayout.LayoutParams(-1, dp(142), Gravity.TOP));
+        bottomShade = new FrameLayout(this);
+        bottomShade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x00000000, 0xd9000000}));
+        root.addView(bottomShade, new FrameLayout.LayoutParams(-1, dp(290), Gravity.BOTTOM));
         header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(8), dp(4), dp(16), dp(4));
-        header.setBackground(panel(16));
-        Button back = button("返回", "back", new View.OnClickListener() {
-            @Override public void onClick(View view) { handleBack(); }
-        });
-        header.addView(back, new LinearLayout.LayoutParams(dp(84), dp(48)));
-        String title = getIntent().getStringExtra("video_title");
-        TextView titleView = text(TextUtils.isEmpty(title) ? "本地视频" : title, 16, TEXT);
-        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        titleView.setMaxLines(1);
-        titleView.setEllipsize(TextUtils.TruncateAt.END);
-        header.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
-        FrameLayout.LayoutParams top = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
-        root.addView(header, top);
+        TextView back = action("返回", "back", "feed_back", v -> finish());
+        back.setCompoundDrawablesWithIntrinsicBounds(new Glyph("back", dp(24), WHITE), null, null, null);
+        back.setGravity(Gravity.CENTER);
+        back.setTextSize(14);
+        header.addView(back, new LinearLayout.LayoutParams(dp(80), dp(52)));
+        TextView label = text(queueLabel, 16, WHITE);
+        label.setMaxLines(1);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        header.addView(label, new LinearLayout.LayoutParams(0, dp(52), 1));
+        positionView = text("0 / 0", 13, WHITE);
+        positionView.setTag("feed_position");
+        positionView.setGravity(Gravity.CENTER);
+        header.addView(positionView, new LinearLayout.LayoutParams(dp(72), dp(52)));
+        root.addView(header, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
-        controls = new LinearLayout(this);
-        controls.setOrientation(LinearLayout.VERTICAL);
-        controls.setPadding(dp(12), dp(8), dp(12), dp(8));
-        controls.setBackground(panel(18));
-        clock = text("0:00 / 0:00", 13, TEXT);
-        clock.setTypeface(Typeface.MONOSPACE);
-        clock.setPadding(dp(4), 0, 0, 0);
-        controls.addView(clock, new LinearLayout.LayoutParams(-1, dp(24)));
-        timeline = slider();
-        timeline.setContentDescription("播放进度，单位秒");
+        bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.BOTTOM);
+        metadata = new LinearLayout(this);
+        metadata.setOrientation(LinearLayout.VERTICAL);
+        metadata.setPadding(dp(18), 0, dp(8), dp(2));
+        authorView = text("", 16, WHITE);
+        authorView.setTag("feed_author");
+        authorView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        authorView.setMaxLines(1);
+        authorView.setEllipsize(TextUtils.TruncateAt.END);
+        metadata.addView(authorView, new LinearLayout.LayoutParams(-1, dp(32)));
+        titleView = text("", 14, WHITE);
+        titleView.setTag("feed_title");
+        titleView.setMaxLines(2);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        titleView.setLineSpacing(dp(3), 1);
+        titleView.setOnClickListener(v -> titleView.setMaxLines(titleView.getMaxLines() == 2 ? 7 : 2));
+        metadata.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
+        hint = text("", 11, SOFT);
+        hint.setPadding(0, dp(10), 0, dp(4));
+        metadata.addView(hint, new LinearLayout.LayoutParams(-1, -2));
+        row.addView(metadata, new LinearLayout.LayoutParams(0, -2, 1));
+        actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.VERTICAL);
+        actions.setPadding(0, 0, dp(8), 0);
+        favorite = action("收藏", "heart", "feed_favorite", v -> setFavorite(!isFavorite()));
+        TextView share = action("分享", "share", "feed_share", v -> shareCurrent());
+        mute = action("声音", "volume", "feed_mute", v -> {
+            muted = !muted; applyVolume(); updateActions();
+        });
+        for (TextView view : new TextView[]{favorite, share, mute})
+            actions.addView(view, new LinearLayout.LayoutParams(dp(64), dp(72)));
+        row.addView(actions, new LinearLayout.LayoutParams(dp(76), -2));
+        bottom.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        timeline = new SeekBar(this);
+        timeline.setTag("feed_progress");
+        timeline.setContentDescription("播放进度");
+        timeline.setProgressTintList(ColorStateList.valueOf(WHITE));
+        timeline.setProgressBackgroundTintList(ColorStateList.valueOf(0x70ffffff));
+        GradientDrawable trackThumb = new GradientDrawable();
+        trackThumb.setShape(GradientDrawable.OVAL); trackThumb.setColor(WHITE);
+        trackThumb.setSize(dp(7), dp(7));
+        timeline.setThumb(trackThumb);
+        timeline.setThumbOffset(dp(3));
+        timeline.setPadding(dp(18), 0, dp(18), 0);
         timeline.setEnabled(false);
+        timeline.setMax(1000);
         timeline.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {
-                dragging = true;
-                resumeAfterSeek = isPlaying();
-                if (resumeAfterSeek) pausePlayerOnly();
-                showControls();
+            @Override public void onStartTrackingTouch(SeekBar bar) {
+                seeking = true;
+                resumeAfterSeek = playWhenReady;
+                pausePlayerOnly();
             }
-            @Override public void onProgressChanged(SeekBar seekBar, int seconds, boolean fromUser) {
-                if (fromUser) clock.setText(formatTime(seconds * 1000L) + " / " + formatTime(duration));
+            @Override public void onProgressChanged(SeekBar bar, int value, boolean user) {
+                if (user) showHint(LibraryStore.time((long) duration * value / 1000) + " / " + LibraryStore.time(duration));
             }
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {
-                if (prepared && player != null) {
-                    seekTo((int) Math.min((long) duration, seekBar.getProgress() * 1000L));
-                    completed = false;
-                    status.setVisibility(View.GONE);
-                }
-                dragging = false;
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                seekTo((int) ((long) duration * bar.getProgress() / 1000));
+                seeking = false;
                 if (resumeAfterSeek && active) startPlayback();
                 resumeAfterSeek = false;
-                updateButtons();
-                scheduleHide();
+                updatePlaybackUi();
             }
         });
-        controls.addView(timeline, new LinearLayout.LayoutParams(-1, dp(48)));
-        LinearLayout actions = new LinearLayout(this);
-        actions.setGravity(Gravity.CENTER_VERTICAL);
-        playButton = button("播放", "play", new View.OnClickListener() {
-            @Override public void onClick(View view) { togglePlayback(); }
-        });
-        replayButton = button("重播", "replay", new View.OnClickListener() {
-            @Override public void onClick(View view) {
-                if (prepared) {
-                    seekTo(0);
-                    completed = false;
-                    startPlayback();
+        bottom.addView(timeline, new LinearLayout.LayoutParams(-1, dp(48)));
+        root.addView(bottom, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        pause = text("", 1, WHITE);
+        pause.setTag("feed_pause");
+        pause.setCompoundDrawablesWithIntrinsicBounds(null, new Glyph("play", dp(52), 0xd9ffffff), null, null);
+        pause.setGravity(Gravity.CENTER);
+        pause.setContentDescription("已暂停，点按画面继续播放");
+        pause.setVisibility(View.GONE);
+        // Kept above the centre so a paused portrait does not acquire a large panel over its subject.
+        FrameLayout.LayoutParams pauseParams = new FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER);
+        root.addView(pause, pauseParams);
+        error = text("", 14, WHITE);
+        error.setTag("feed_error");
+        error.setGravity(Gravity.CENTER);
+        error.setPadding(dp(30), dp(16), dp(30), dp(16));
+        error.setVisibility(View.GONE);
+        root.addView(error, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        heartFlash = text("", 24, HEART);
+        heartFlash.setCompoundDrawablesWithIntrinsicBounds(null, new Glyph("heart_fill", dp(88), HEART), null, null);
+        heartFlash.setGravity(Gravity.CENTER);
+        heartFlash.setVisibility(View.GONE);
+        root.addView(heartFlash, new FrameLayout.LayoutParams(dp(100), dp(100)));
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            int left, right, top, lower;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                android.graphics.Insets gestures = insets.getInsets(WindowInsets.Type.systemGestures());
+                left = Math.max(bars.left, gestures.left); right = Math.max(bars.right, gestures.right);
+                top = bars.top; lower = Math.max(bars.bottom, gestures.bottom);
+            } else {
+                left = insets.getSystemWindowInsetLeft(); right = insets.getSystemWindowInsetRight();
+                top = insets.getSystemWindowInsetTop(); lower = insets.getSystemWindowInsetBottom();
+                android.graphics.Insets gestures = insets.getSystemGestureInsets();
+                left = Math.max(left, gestures.left); right = Math.max(right, gestures.right);
+                lower = Math.max(lower, gestures.bottom);
+                if (insets.getDisplayCutout() != null) {
+                    left = Math.max(left, insets.getDisplayCutout().getSafeInsetLeft());
+                    right = Math.max(right, insets.getDisplayCutout().getSafeInsetRight());
+                    top = Math.max(top, insets.getDisplayCutout().getSafeInsetTop());
+                    lower = Math.max(lower, insets.getDisplayCutout().getSafeInsetBottom());
                 }
             }
-        });
-        muteButton = button("静音", "volume", new View.OnClickListener() {
-            @Override public void onClick(View view) {
-                muted = !muted;
-                applyVolume();
-                updateVolumeLabel();
-                updateButtons();
-                showControls();
-            }
-        });
-        fullButton = button("全屏", "full", new View.OnClickListener() {
-            @Override public void onClick(View view) { toggleFullscreen(); }
-        });
-        for (Button action : new Button[]{playButton, replayButton, muteButton, fullButton}) {
-            actions.addView(action, new LinearLayout.LayoutParams(0, dp(52), 1));
-        }
-        controls.addView(actions, new LinearLayout.LayoutParams(-1, dp(52)));
-        LinearLayout volumeRow = new LinearLayout(this);
-        volumeRow.setGravity(Gravity.CENTER_VERTICAL);
-        volumeLabel = text("音量 80%", 12, MUTED);
-        volumeRow.addView(volumeLabel, new LinearLayout.LayoutParams(dp(78), dp(24)));
-        volumeBar = slider();
-        volumeBar.setMax(100);
-        volumeBar.setProgress(Math.round(volume * 100));
-        volumeBar.setContentDescription("视频音量，不改变系统音量");
-        volumeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {
-                volumeDragging = true;
-                showControls();
-            }
-            @Override public void onProgressChanged(SeekBar seekBar, int value, boolean fromUser) {
-                if (fromUser) {
-                    volume = value / 100f;
-                    muted = value == 0;
-                    applyVolume();
-                    updateVolumeLabel();
-                    updateButtons();
-                }
-            }
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {
-                volumeDragging = false;
-                scheduleHide();
-            }
-        });
-        volumeRow.addView(volumeBar, new LinearLayout.LayoutParams(0, dp(48), 1));
-        controls.addView(volumeRow, new LinearLayout.LayoutParams(-1, dp(48)));
-        FrameLayout.LayoutParams bottom = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        root.addView(controls, bottom);
-        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
-            @Override public WindowInsets onApplyWindowInsets(View view, WindowInsets insets) {
-                int left, right, top, bottom;
-                if (Build.VERSION.SDK_INT >= 30) {
-                    android.graphics.Insets bars = insets.getInsets(
-                            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                    android.graphics.Insets gestures = insets.getInsets(WindowInsets.Type.systemGestures());
-                    left = Math.max(bars.left, gestures.left);
-                    right = Math.max(bars.right, gestures.right);
-                    top = bars.top;
-                    bottom = Math.max(bars.bottom, gestures.bottom);
-                } else {
-                    left = insets.getSystemWindowInsetLeft();
-                    right = insets.getSystemWindowInsetRight();
-                    top = insets.getSystemWindowInsetTop();
-                    bottom = insets.getSystemWindowInsetBottom();
-                    if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
-                        left = Math.max(left, insets.getDisplayCutout().getSafeInsetLeft());
-                        right = Math.max(right, insets.getDisplayCutout().getSafeInsetRight());
-                        top = Math.max(top, insets.getDisplayCutout().getSafeInsetTop());
-                        bottom = Math.max(bottom, insets.getDisplayCutout().getSafeInsetBottom());
-                    }
-                }
-                FrameLayout.LayoutParams hp = (FrameLayout.LayoutParams) header.getLayoutParams();
-                hp.setMargins(left + dp(12), top + dp(12), right + dp(12), 0);
-                header.setLayoutParams(hp);
-                FrameLayout.LayoutParams cp = (FrameLayout.LayoutParams) controls.getLayoutParams();
-                cp.setMargins(left + dp(12), 0, right + dp(12), bottom + dp(12));
-                controls.setLayoutParams(cp);
-                return insets;
-            }
+            FrameLayout.LayoutParams hp = (FrameLayout.LayoutParams) header.getLayoutParams();
+            hp.setMargins(left, top, right, 0); header.setLayoutParams(hp);
+            FrameLayout.LayoutParams bp = (FrameLayout.LayoutParams) bottom.getLayoutParams();
+            bp.setMargins(left, 0, right, lower); bottom.setLayoutParams(bp);
+            topShade.getLayoutParams().height = dp(142) + top; topShade.requestLayout();
+            bottomShade.getLayoutParams().height = dp(290) + lower; bottomShade.requestLayout();
+            return insets;
         });
         setContentView(root);
-        updateButtons();
-        updateVolumeLabel();
+        root.requestApplyInsets();
+        restoreHint.run();
     }
 
+    public int getCurrentIndex() { return currentIndex; }
+    public String getCurrentUri() { return items.isEmpty() ? null : items.get(currentIndex).uri; }
+
+    public void moveTo(int index) {
+        if (destroyed || items.isEmpty()) return;
+        if (index < 0 || index >= items.size()) {
+            showHint(index < 0 ? "已经是第一条" : "已经是最后一条");
+            return;
+        }
+        if (index == currentIndex) { pager.cancelMotion(); return; }
+        releaseCurrent();
+        currentIndex = index;
+        savedPosition = 0;
+        duration = 0;
+        playWhenReady = true;
+        seeking = false;
+        failed = false;
+        bindPages();
+    }
+
+    private void bindPages() {
+        generation++;
+        for (Future<?> task : thumbnailTasks) task.cancel(true);
+        thumbnailTasks.clear();
+        Page previous = currentIndex > 0 ? new Page(currentIndex - 1) : null;
+        currentPage = new Page(currentIndex);
+        Page next = currentIndex + 1 < items.size() ? new Page(currentIndex + 1) : null;
+        pager.setPages(currentIndex, items.size(), previous, currentPage, next);
+        currentPage.attachVideo();
+        if (previous != null) previous.loadThumbnail();
+        currentPage.loadThumbnail();
+        if (next != null) next.loadThumbnail();
+        LibraryStore.Item item = items.get(currentIndex);
+        positionView.setText((currentIndex + 1) + " / " + items.size());
+        titleView.setText(TextUtils.isEmpty(item.title) ? "本地视频" : item.title);
+        titleView.setMaxLines(2);
+        authorView.setText(TextUtils.isEmpty(item.author) ? "本地视频" : "@" + item.author);
+        error.setVisibility(View.GONE);
+        timeline.setProgress(0);
+        timeline.setEnabled(false);
+        videoWidth = videoHeight = 0;
+        restoreHint.run();
+        updateActions();
+        updatePlaybackUi();
+    }
+
+    private final class Page extends FrameLayout {
+        final int index;
+        final int token;
+        final ImageView thumbnail;
+        TextureView texture;
+        boolean rendered;
+        Page(int index) {
+            super(PlayerActivity.this);
+            this.index = index; token = generation;
+            setBackgroundColor(Color.BLACK);
+            thumbnail = new ImageView(PlayerActivity.this);
+            thumbnail.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            addView(thumbnail, new FrameLayout.LayoutParams(-1, -1));
+        }
+        void loadThumbnail() {
+            final LibraryStore.Item item = items.get(index);
+            thumbnailTasks.add(thumbnails.submit(() -> {
+                Bitmap bitmap = null;
+                try {
+                    validatedUri(item.uri);
+                    if (!Thread.currentThread().isInterrupted()) bitmap = library.thumbnail(item, 640, 960);
+                } catch (Exception ignored) { }
+                final Bitmap result = bitmap;
+                if (destroyed) return;
+                handler.post(() -> {
+                    if (!destroyed && token == generation && !rendered && result != null) thumbnail.setImageBitmap(result);
+                });
+            }));
+        }
+        void attachVideo() {
+            texture = new TextureView(PlayerActivity.this);
+            texture.setOpaque(false);
+            texture.setAlpha(0);
+            addView(texture, new FrameLayout.LayoutParams(-1, -1));
+            texture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+                @Override public void onSurfaceTextureAvailable(SurfaceTexture available, int width, int height) {
+                    if (!isCurrent()) return;
+                    if (surface != null) surface.release();
+                    surface = new Surface(available);
+                    if (player == null) openPlayer(Page.this);
+                    else {
+                        try { player.setSurface(surface); } catch (IllegalStateException exception) { fail("无法恢复视频画面\n上滑可继续观看其他视频。"); }
+                        if (playWhenReady && active) startPlayback();
+                    }
+                    fitVideo();
+                }
+                @Override public void onSurfaceTextureSizeChanged(SurfaceTexture changed, int width, int height) {
+                    if (isCurrent()) fitVideo();
+                }
+                @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture removed) {
+                    if (isCurrent()) {
+                        pausePlayerOnly();
+                        if (player != null) try { player.setSurface(null); } catch (IllegalStateException ignored) { }
+                        if (surface != null) { surface.release(); surface = null; }
+                    }
+                    return true;
+                }
+                @Override public void onSurfaceTextureUpdated(SurfaceTexture updated) { }
+            });
+        }
+        boolean isCurrent() { return !destroyed && currentPage == this && token == generation; }
+    }
+
+    private AudioAttributes audioAttributes() {
+        return new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build();
+    }
+
+    private void openPlayer(final Page page) {
+        if (destroyed || !page.isCurrent() || player != null || surface == null || failed) return;
+        final MediaPlayer next = new MediaPlayer();
+        player = next;
+        next.setAudioAttributes(audioAttributes());
+        next.setOnPreparedListener(mp -> {
+            if (!validCallback(mp, page)) return;
+            prepared = true;
+            duration = Math.max(0, mp.getDuration());
+            videoWidth = mp.getVideoWidth(); videoHeight = mp.getVideoHeight();
+            mp.setLooping(true);
+            fitVideo(); applyVolume();
+            timeline.setEnabled(duration > 0);
+            if (savedPosition > 0) seekTo(Math.min(savedPosition, duration));
+            error.setVisibility(View.GONE);
+            updateProgress();
+            if (playWhenReady && active) startPlayback();
+            else updatePlaybackUi();
+        });
+        next.setOnVideoSizeChangedListener((mp, width, height) -> {
+            if (!validCallback(mp, page)) return;
+            videoWidth = width; videoHeight = height; fitVideo();
+        });
+        next.setOnInfoListener((mp, what, extra) -> {
+            if (!validCallback(mp, page)) return false;
+            if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                page.rendered = true;
+                page.texture.setAlpha(1);
+                page.thumbnail.setImageDrawable(null);
+                page.thumbnail.setVisibility(View.GONE);
+            }
+            return false;
+        });
+        next.setOnErrorListener((mp, what, extra) -> {
+            if (validCallback(mp, page)) fail("此视频暂时无法播放\n文件可能已移动、损坏或授权已失效。\n上滑可继续观看其他视频。");
+            return true;
+        });
+        try {
+            Uri uri = validatedUri(items.get(currentIndex).uri);
+            next.setSurface(surface);
+            next.setDataSource(this, uri);
+            next.prepareAsync();
+        } catch (SecurityException exception) {
+            fail("无权读取此视频\n请返回媒体库重新授权，或上滑观看下一条。");
+        } catch (IOException | IllegalArgumentException | IllegalStateException exception) {
+            fail("无法打开此本地视频\n请确认文件仍然存在，或上滑观看下一条。");
+        }
+    }
+
+    private boolean validCallback(MediaPlayer mp, Page page) { return !destroyed && player == mp && page.isCurrent(); }
+
     private Uri validatedUri(String value) throws IOException {
-        if (value == null || value.trim().isEmpty()) throw new IOException("Missing local URI");
+        if (TextUtils.isEmpty(value)) throw new IOException("Missing local URI");
         Uri uri = Uri.parse(value);
         if ("content".equalsIgnoreCase(uri.getScheme()) && !TextUtils.isEmpty(uri.getAuthority())) return uri;
         if ("file".equalsIgnoreCase(uri.getScheme()) && uri.getPath() != null) {
             File target = new File(uri.getPath()).getCanonicalFile();
-            File[] allowed = new File[]{getFilesDir(), getCacheDir(), getExternalFilesDir(null), getExternalCacheDir()};
-            for (File directory : allowed) {
-                if (directory != null && target.getPath().startsWith(directory.getCanonicalPath() + File.separator)
-                        && target.isFile()) return Uri.fromFile(target);
-            }
+            File[] allowed = {getFilesDir(), getCacheDir(), getExternalFilesDir(null), getExternalCacheDir()};
+            for (File directory : allowed) if (directory != null && target.isFile()
+                    && target.getPath().startsWith(directory.getCanonicalPath() + File.separator)) return Uri.fromFile(target);
         }
         throw new IOException("Only local content or application files are accepted");
     }
 
-    private void openPlayer() {
-        if (player != null || destroyed || failed || videoUri == null || surface == null) return;
-        MediaPlayer next = new MediaPlayer();
-        player = next;
-        next.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build());
-        next.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
-            @Override public void onPrepared(MediaPlayer mp) {
-                if (destroyed || mp != player) return;
-                prepared = true;
-                duration = Math.max(0, mp.getDuration());
-                timeline.setMax((int) Math.min(Integer.MAX_VALUE, (duration + 999L) / 1000));
-                timeline.setEnabled(duration > 0);
-                videoWidth = mp.getVideoWidth();
-                videoHeight = mp.getVideoHeight();
-                fitVideo();
-                applyVolume();
-                if (savedPosition > 0) seekTo(Math.min(savedPosition, duration));
-                status.setVisibility(View.GONE);
-                updateButtons();
-                updateProgress();
-                if (playWhenReady && active && surface != null) startPlayback();
-            }
-        });
-        next.setOnVideoSizeChangedListener(new MediaPlayer.OnVideoSizeChangedListener() {
-            @Override public void onVideoSizeChanged(MediaPlayer mp, int width, int height) {
-                videoWidth = width;
-                videoHeight = height;
-                fitVideo();
-            }
-        });
-        next.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
-            @Override public void onCompletion(MediaPlayer mp) {
-                if (mp != player || destroyed) return;
-                completed = true;
-                playWhenReady = false;
-                savedPosition = duration;
-                timeline.setProgress(timeline.getMax());
-                clock.setText(formatTime(duration) + " / " + formatTime(duration));
-                status.setText("播放结束 · 点击下方重播");
-                status.setVisibility(View.VISIBLE);
-                abandonFocus();
-                updateButtons();
-                showControls();
-            }
-        });
-        next.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-            @Override public boolean onError(MediaPlayer mp, int what, int extra) {
-                if (mp == player && !destroyed) fail("无法播放此视频\n文件可能已移动、损坏或格式不受支持。");
-                return true;
-            }
-        });
-        next.setOnInfoListener(new MediaPlayer.OnInfoListener() {
-            @Override public boolean onInfo(MediaPlayer mp, int what, int extra) {
-                if (destroyed || mp != player || failed) return false;
-                if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
-                    status.setText("正在读取视频…");
-                    status.setVisibility(View.VISIBLE);
-                } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END
-                        || what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
-                    status.setVisibility(View.GONE);
-                }
-                return false;
-            }
-        });
-        try {
-            next.setSurface(surface);
-            next.setDataSource(this, videoUri);
-            next.prepareAsync();
-        } catch (SecurityException exception) {
-            fail("无权读取此视频\n请返回媒体库重新选择并授权访问。");
-        } catch (IOException | IllegalArgumentException | IllegalStateException exception) {
-            fail("无法打开视频\n请确认本地文件仍然存在，或重新导入视频。");
-        }
-    }
-
-    private void fail(String message) {
-        failed = true;
-        prepared = false;
-        playWhenReady = false;
-        handler.removeCallbacks(hideControls);
-        releasePlayer();
-        abandonFocus();
-        status.setText(message);
-        status.setVisibility(View.VISIBLE);
-        timeline.setEnabled(false);
-        updateButtons();
-        showControls();
+    public void togglePlayback() {
+        if (destroyed || failed || items.isEmpty()) return;
+        if (playWhenReady) pausePlayback();
+        else { playWhenReady = true; startPlayback(); updatePlaybackUi(); }
     }
 
     private boolean isPlaying() {
         if (!prepared || player == null) return false;
-        try { return player.isPlaying(); } catch (IllegalStateException exception) { return false; }
-    }
-
-    private void togglePlayback() {
-        if (isPlaying()) pausePlayback();
-        else startPlayback();
+        try { return player.isPlaying(); } catch (IllegalStateException ignored) { return false; }
     }
 
     private void startPlayback() {
-        if (!prepared || player == null || destroyed || !active || surface == null) return;
+        if (!prepared || player == null || !active || destroyed || surface == null || failed) return;
+        if (!hasFocus) hasFocus = audioManager != null && audioManager.requestAudioFocus(focusRequest)
+                == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
         if (!hasFocus) {
-            hasFocus = audioManager != null && audioManager.requestAudioFocus(focusRequest)
-                    == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
-            if (!hasFocus) {
-                status.setText("其他应用正在使用音频\n稍后点按播放继续。");
-                status.setVisibility(View.VISIBLE);
-                showControls();
-                return;
-            }
+            playWhenReady = false;
+            showHint("其他应用正在使用声音，点按画面继续");
+            updatePlaybackUi();
+            return;
         }
-        try {
-            if (completed) seekTo(0);
-            completed = false;
-            player.start();
-            playWhenReady = true;
-            status.setVisibility(View.GONE);
-            updateButtons();
-            showControls();
-        } catch (IllegalStateException exception) {
-            fail("播放器状态异常\n请返回后重新打开视频。");
-        }
+        try { player.start(); playWhenReady = true; updatePlaybackUi(); }
+        catch (IllegalStateException exception) { fail("播放器暂时无法继续\n上滑观看下一条，或返回媒体库重新打开。"); }
     }
 
     private void pausePlayerOnly() {
-        if (isPlaying()) {
-            try {
-                player.pause();
-                savedPosition = player.getCurrentPosition();
-            } catch (IllegalStateException ignored) { }
-        }
-        updateButtons();
+        if (isPlaying()) try { player.pause(); savedPosition = player.getCurrentPosition(); }
+        catch (IllegalStateException ignored) { }
+        updatePlaybackUi();
     }
-
     private void pausePlayback() {
         playWhenReady = false;
         resumeAfterSeek = false;
-        resumeAfterSurface = false;
         pausePlayerOnly();
         abandonFocus();
-        showControls();
+        updatePlaybackUi();
     }
-
     private void seekTo(int position) {
         if (!prepared || player == null) return;
         try {
             savedPosition = Math.max(0, position);
             player.seekTo(savedPosition, MediaPlayer.SEEK_CLOSEST);
-        } catch (IllegalStateException exception) {
-            fail("无法跳转播放进度\n请重新打开视频。");
-        }
+        } catch (IllegalStateException exception) { fail("无法跳转进度\n上滑观看下一条，或重新打开此视频。"); }
     }
-
-    private void applyVolume() {
-        if (player != null) {
-            try {
-                float level = muted ? 0 : Math.max(0, Math.min(1, volume));
-                player.setVolume(level, level);
-            } catch (IllegalStateException ignored) { }
-        }
-    }
-
-    private void updateVolumeLabel() {
-        volumeLabel.setText(muted ? "音量 已静音" : "音量 " + Math.round(volume * 100) + "%");
-    }
-
     private void updateProgress() {
-        if (!prepared || player == null || dragging || completed) return;
+        if (!prepared || player == null || seeking) return;
         try {
             savedPosition = player.getCurrentPosition();
-            timeline.setProgress(savedPosition / 1000);
-            clock.setText(formatTime(savedPosition) + " / " + formatTime(duration));
+            timeline.setProgress(duration > 0 ? (int) (savedPosition * 1000L / duration) : 0);
+            timeline.setContentDescription("播放进度 " + LibraryStore.time(savedPosition) + " / " + LibraryStore.time(duration));
         } catch (IllegalStateException ignored) { }
     }
-
-    private void updateButtons() {
-        boolean playing = isPlaying();
-        if (playing) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    private void applyVolume() {
+        if (player != null) try {
+            float level = muted ? 0 : Math.max(0, Math.min(1, volume));
+            player.setVolume(level, level);
+        } catch (IllegalStateException ignored) { }
+    }
+    private void updatePlaybackUi() {
+        if (pause == null) return;
+        pause.setVisibility(!playWhenReady && !failed && !items.isEmpty() ? View.VISIBLE : View.GONE);
+        if (isPlaying()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if (playButton == null) return;
-        playButton.setText(playing ? "暂停" : completed ? "重播" : "播放");
-        setIcon(playButton, playing ? "pause" : "play");
-        playButton.setEnabled(prepared && !failed);
-        replayButton.setEnabled(prepared && !failed);
-        muteButton.setText(muted ? "取消静音" : "静音");
-        setIcon(muteButton, muted ? "mute" : "volume");
-        fullButton.setText(fullscreen ? "退出全屏" : "全屏");
-        setIcon(fullButton, fullscreen ? "restore" : "full");
-        if (!playing) handler.removeCallbacks(hideControls);
     }
-
-    private void showControls() {
-        setControlsVisible(true);
-        scheduleHide();
-    }
-
-    private void setControlsVisible(boolean visible) {
-        controlsVisible = visible;
-        header.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
-        controls.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
-    }
-
-    private void scheduleHide() {
-        handler.removeCallbacks(hideControls);
-        if (controlsVisible && isPlaying() && !dragging && !volumeDragging)
-            handler.postDelayed(hideControls, 2500);
-    }
-
-    private void toggleFullscreen() {
-        fullscreen = !fullscreen;
-        applyFullscreen();
-        updateButtons();
-        showControls();
-    }
-
-    @SuppressWarnings("deprecation")
-    private void applyFullscreen() {
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController controller = getWindow().getInsetsController();
-            if (controller != null) {
-                controller.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
-                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                if (fullscreen) controller.hide(WindowInsets.Type.systemBars());
-                else controller.show(WindowInsets.Type.systemBars());
-            }
-        } else {
-            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
-            if (fullscreen) flags |= View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
-            getWindow().getDecorView().setSystemUiVisibility(flags);
-        }
-        if (root != null) root.requestApplyInsets();
-    }
-
-    private void handleBack() {
-        if (fullscreen) toggleFullscreen();
-        else finish();
-    }
-
-    @Override public void onBackPressed() { handleBack(); }
-
-    @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (event.getRepeatCount() == 0 && (keyCode == KeyEvent.KEYCODE_SPACE
-                || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)) {
-            togglePlayback();
-            return true;
-        }
-        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-            if (prepared) {
-                int direction = keyCode == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1;
-                seekTo((int) Math.max(0, Math.min((long) duration, savedPosition + direction * 5000L)));
-                completed = false;
-                updateProgress();
-                showControls();
-            }
-            return true;
-        }
-        // Hardware volume keys affect this video only, just like the on-screen slider.
-        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            int delta = keyCode == KeyEvent.KEYCODE_VOLUME_UP ? 5 : -5;
-            int value = Math.max(0, Math.min(100, Math.round(volume * 100) + delta));
-            volume = value / 100f;
-            muted = value == 0;
-            volumeBar.setProgress(value);
-            applyVolume();
-            updateVolumeLabel();
-            updateButtons();
-            showControls();
-            return true;
-        }
-        return super.onKeyDown(keyCode, event);
-    }
-
-    @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
-                || keyCode == KeyEvent.KEYCODE_SPACE || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) return true;
-        return super.onKeyUp(keyCode, event);
-    }
-
-    @Override protected void onStart() {
-        super.onStart();
-        active = true;
-        handler.removeCallbacks(progressTick);
-        handler.post(progressTick);
-        if (texture.isAvailable() && surface == null) onSurfaceTextureAvailable(texture.getSurfaceTexture(),
-                texture.getWidth(), texture.getHeight());
-    }
-
-    @Override protected void onStop() {
-        active = false;
-        dragging = false;
-        volumeDragging = false;
-        pausePlayback();
-        handler.removeCallbacks(progressTick);
-        handler.removeCallbacks(hideControls);
-        super.onStop();
-    }
-
-    @Override protected void onSaveInstanceState(Bundle state) {
-        updateProgress();
-        state.putInt("position", savedPosition);
-        state.putBoolean("playing", isPlaying() || (dragging && resumeAfterSeek));
-        state.putFloat("volume", volume);
-        state.putBoolean("muted", muted);
-        state.putBoolean("fullscreen", fullscreen);
-        super.onSaveInstanceState(state);
-    }
-
-    @Override public void onConfigurationChanged(Configuration configuration) {
-        super.onConfigurationChanged(configuration);
-        texture.post(new Runnable() { @Override public void run() { fitVideo(); } });
-        applyFullscreen();
-        showControls();
-    }
-
-    @Override public void onWindowFocusChanged(boolean focused) {
-        super.onWindowFocusChanged(focused);
-        if (focused && root != null) applyFullscreen();
-    }
-
-    @Override public void onSurfaceTextureAvailable(SurfaceTexture available, int width, int height) {
-        if (destroyed || surface != null) return;
-        surface = new Surface(available);
-        if (player == null) openPlayer();
-        else {
-            try {
-                player.setSurface(surface);
-                if (resumeAfterSurface && active) startPlayback();
-            } catch (IllegalStateException exception) {
-                fail("无法恢复视频画面\n请重新打开视频。");
-            }
-            resumeAfterSurface = false;
-        }
-        fitVideo();
-    }
-
-    @Override public void onSurfaceTextureSizeChanged(SurfaceTexture changed, int width, int height) { fitVideo(); }
-    @Override public void onSurfaceTextureUpdated(SurfaceTexture updated) { }
-
-    @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture removed) {
-        resumeAfterSurface = isPlaying();
-        pausePlayerOnly();
-        if (player != null) {
-            try { player.setSurface(null); } catch (IllegalStateException ignored) { }
-        }
-        if (surface != null) { surface.release(); surface = null; }
-        return true;
-    }
-
     private void fitVideo() {
-        int width = texture.getWidth();
-        int height = texture.getHeight();
+        if (currentPage == null || currentPage.texture == null) return;
+        TextureView texture = currentPage.texture;
+        int width = texture.getWidth(), height = texture.getHeight();
         if (width <= 0 || height <= 0 || videoWidth <= 0 || videoHeight <= 0) return;
         float scale = Math.min(width / (float) videoWidth, height / (float) videoHeight);
         Matrix transform = new Matrix();
         transform.setScale(videoWidth * scale / width, videoHeight * scale / height, width / 2f, height / 2f);
         texture.setTransform(transform);
     }
-
+    private void fail(String message) {
+        failed = true;
+        playWhenReady = false;
+        releasePlayer();
+        abandonFocus();
+        if (error != null) { error.setText(message); error.setVisibility(View.VISIBLE); }
+        if (timeline != null) timeline.setEnabled(false);
+        updatePlaybackUi();
+    }
+    private void releasePlayer() {
+        prepared = false;
+        MediaPlayer old = player;
+        player = null;
+        if (old != null) {
+            old.setOnPreparedListener(null); old.setOnVideoSizeChangedListener(null);
+            old.setOnInfoListener(null); old.setOnErrorListener(null);
+            old.setOnCompletionListener(null);
+            try { old.release(); } catch (RuntimeException ignored) { }
+        }
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+    private void releaseCurrent() {
+        releasePlayer();
+        abandonFocus();
+        if (currentPage != null && currentPage.texture != null) currentPage.texture.setSurfaceTextureListener(null);
+        if (surface != null) { surface.release(); surface = null; }
+        currentPage = null;
+    }
     private void abandonFocus() {
         if (audioManager != null && focusRequest != null) audioManager.abandonAudioFocusRequest(focusRequest);
         hasFocus = false;
     }
 
-    private void releasePlayer() {
-        prepared = false;
-        if (player != null) {
-            player.setOnPreparedListener(null);
-            player.setOnVideoSizeChangedListener(null);
-            player.setOnCompletionListener(null);
-            player.setOnErrorListener(null);
-            player.setOnInfoListener(null);
-            player.release();
-            player = null;
-        }
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    private boolean isFavorite() {
+        String uri = getCurrentUri();
+        if (uri == null) return false;
+        Boolean stored = favorites.get(uri);
+        return stored == null ? items.get(currentIndex).favorite : stored;
+    }
+    private void setFavorite(boolean value) {
+        final String uri = getCurrentUri();
+        if (destroyed || uri == null || value == isFavorite()) return;
+        final boolean previous = isFavorite();
+        favorites.put(uri, value);
+        updateActions();
+        writes.execute(() -> {
+            try { library.favorite(uri, value); }
+            catch (Exception exception) {
+                if (destroyed) return;
+                handler.post(() -> {
+                    if (destroyed) return;
+                    if (Boolean.valueOf(value).equals(favorites.get(uri))) favorites.put(uri, previous);
+                    updateActions();
+                    showHint("收藏未能保存，请稍后重试");
+                });
+            }
+        });
+    }
+    private void updateActions() {
+        if (favorite == null) return;
+        boolean saved = isFavorite();
+        favorite.setText(saved ? "已收藏" : "收藏");
+        favorite.setTextColor(saved ? HEART : WHITE);
+        favorite.setCompoundDrawablesWithIntrinsicBounds(null, new Glyph(saved ? "heart_fill" : "heart", dp(30), saved ? HEART : WHITE), null, null);
+        favorite.setContentDescription(saved ? "已收藏，点按取消收藏" : "收藏视频");
+        mute.setText(muted ? "已静音" : "声音");
+        mute.setCompoundDrawablesWithIntrinsicBounds(null, new Glyph(muted ? "mute" : "volume", dp(29), WHITE), null, null);
+        mute.setContentDescription(muted ? "取消静音" : "静音");
+    }
+    private void animateHeart(float x, float y) {
+        heartFlash.animate().cancel();
+        heartFlash.setX(Math.max(0, Math.min(root.getWidth() - dp(100), x - dp(50))));
+        heartFlash.setY(Math.max(dp(80), Math.min(root.getHeight() - dp(130), y - dp(50))));
+        heartFlash.setAlpha(1); heartFlash.setScaleX(.65f); heartFlash.setScaleY(.65f);
+        heartFlash.setVisibility(View.VISIBLE);
+        heartFlash.animate().scaleX(1.15f).scaleY(1.15f).alpha(0).setDuration(650)
+                .withEndAction(() -> heartFlash.setVisibility(View.GONE)).start();
+    }
+    private void shareCurrent() {
+        String value = getCurrentUri();
+        if (value == null) return;
+        try {
+            Uri uri = validatedUri(value);
+            if (!"content".equals(uri.getScheme())) { showHint("此应用内文件暂不支持分享，请先保存到手机"); return; }
+            Intent share = new Intent(Intent.ACTION_SEND).setType("video/*")
+                    .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            share.setClipData(ClipData.newRawUri("本地视频", uri));
+            startActivity(Intent.createChooser(share, "分享视频"));
+        } catch (Exception exception) { showHint("暂时无法分享此视频，请确认文件仍可读取"); }
+    }
+    private void showHint(String message) {
+        if (hint == null) return;
+        handler.removeCallbacks(restoreHint);
+        hint.setText(message);
+        handler.postDelayed(restoreHint, 2200);
     }
 
+    @Override protected void onStart() {
+        super.onStart(); active = true; playIntentBeforeStop = false;
+        handler.removeCallbacks(progressTick); handler.post(progressTick);
+        if (prepared && playWhenReady) startPlayback();
+    }
+    @Override protected void onStop() {
+        playIntentBeforeStop = playWhenReady;
+        active = false;
+        if (pager != null) pager.cancelMotion();
+        seeking = false;
+        pausePlayback();
+        handler.removeCallbacks(progressTick);
+        super.onStop();
+    }
+    @Override protected void onSaveInstanceState(Bundle state) {
+        updateProgress();
+        state.putString("currentUri", getCurrentUri()); state.putInt("index", currentIndex);
+        state.putInt("position", savedPosition); state.putBoolean("paused", !(active ? playWhenReady : playIntentBeforeStop));
+        state.putBoolean("muted", muted); state.putFloat("volume", volume);
+        state.putString("favorite_uri", getCurrentUri()); state.putBoolean("favorite_value", isFavorite());
+        super.onSaveInstanceState(state);
+    }
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        pager.cancelMotion();
+        root.requestApplyInsets();
+        root.post(this::fitVideo);
+    }
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused && Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) controller.setSystemBarsAppearance(0,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+        }
+    }
+    @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (event.getRepeatCount() == 0 && (keyCode == KeyEvent.KEYCODE_SPACE || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)) {
+            togglePlayback(); return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) { moveTo(currentIndex + 1); return true; }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_UP) { moveTo(currentIndex - 1); return true; }
+        return super.onKeyDown(keyCode, event);
+    }
+    @Override public void onBackPressed() { finish(); }
     @Override protected void onDestroy() {
         destroyed = true;
+        if (pager != null) pager.cancelMotion();
+        if (heartFlash != null) heartFlash.animate().cancel();
+        releaseCurrent();
+        for (Future<?> task : thumbnailTasks) task.cancel(true);
+        thumbnails.shutdownNow();
+        // Finish already accepted local preference writes; these never touch views off the UI thread.
+        writes.shutdown();
         handler.removeCallbacksAndMessages(null);
-        texture.setSurfaceTextureListener(null);
-        texture.setOnTouchListener(null);
-        releasePlayer();
-        if (surface != null) { surface.release(); surface = null; }
-        abandonFocus();
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null)
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
         super.onDestroy();
     }
 
     private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
-
-    private static String formatTime(long milliseconds) {
-        long seconds = Math.max(0, milliseconds / 1000);
-        if (seconds >= 3600) return String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600,
-                (seconds / 60) % 60, seconds % 60);
-        return String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
-    }
-
-    private GradientDrawable panel(int radius) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(PANEL);
-        drawable.setCornerRadius(dp(radius));
-        return drawable;
-    }
-
     private TextView text(String value, int size, int color) {
         TextView view = new TextView(this);
-        view.setText(value);
-        view.setTextSize(size);
-        view.setTextColor(color);
+        view.setText(value); view.setTextSize(size); view.setTextColor(color);
         view.setGravity(Gravity.CENTER_VERTICAL);
-        view.setFontFeatureSettings("tnum");
+        view.setShadowLayer(dp(2), 0, dp(1), 0x90000000);
+        return view;
+    }
+    private TextView action(String label, String icon, String tag, View.OnClickListener listener) {
+        TextView view = text(label, 11, WHITE);
+        view.setTag(tag); view.setGravity(Gravity.CENTER); view.setPadding(dp(4), dp(6), dp(4), dp(6));
+        view.setCompoundDrawablesWithIntrinsicBounds(null, new Glyph(icon, dp(29), WHITE), null, null);
+        view.setCompoundDrawablePadding(dp(3));
+        view.setContentDescription(label); view.setOnClickListener(listener);
+        view.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x35ffffff), null, null));
         return view;
     }
 
-    private SeekBar slider() {
-        SeekBar seekBar = new SeekBar(this);
-        seekBar.setProgressTintList(ColorStateList.valueOf(ACCENT));
-        seekBar.setThumbTintList(ColorStateList.valueOf(ACCENT));
-        seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(Color.rgb(94, 107, 120)));
-        seekBar.setPadding(dp(8), 0, dp(8), 0);
-        return seekBar;
-    }
-
-    private Button button(String label, String icon, final View.OnClickListener listener) {
-        Button button = new Button(this);
-        button.setText(label);
-        button.setTextColor(TEXT);
-        button.setTextSize(12);
-        button.setAllCaps(false);
-        button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        button.setPadding(dp(3), dp(2), dp(3), dp(2));
-        button.setMinWidth(0);
-        button.setMinimumWidth(0);
-        button.setMinHeight(dp(48));
-        button.setMinimumHeight(dp(48));
-        button.setBackground(new android.graphics.drawable.RippleDrawable(
-                ColorStateList.valueOf(Color.argb(65, 102, 221, 198)), null, panel(10)));
-        setIcon(button, icon);
-        button.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View view) {
-                listener.onClick(view);
-                scheduleHide();
-            }
-        });
-        return button;
-    }
-
-    private void setIcon(Button button, String name) {
-        Glyph drawable = new Glyph(name, dp(20));
-        drawable.setBounds(0, 0, dp(20), dp(20));
-        // Stack the icon above the label so 44+ dp buttons remain readable on narrow phones.
-        if ("back".equals(name)) button.setCompoundDrawables(drawable, null, null, null);
-        else button.setCompoundDrawables(null, drawable, null, null);
-        button.setCompoundDrawablePadding(dp(2));
-        button.setContentDescription(button.getText());
-    }
-
-    /** Small system-independent glyphs avoid emoji and missing font characters. */
+    /** Vector-like glyphs drawn locally, independent of device emoji fonts. */
     private static final class Glyph extends Drawable {
         private final String name;
         private final int size;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        Glyph(String name, int size) { this.name = name; this.size = size; paint.setColor(TEXT); }
+        Glyph(String name, int size, int color) { this.name = name; this.size = size; paint.setColor(color); }
         @Override public void draw(Canvas canvas) {
-            Rect bounds = getBounds();
-            int save = canvas.save();
-            canvas.translate(bounds.left, bounds.top);
-            canvas.scale(bounds.width() / 24f, bounds.height() / 24f);
-            paint.setStrokeWidth(1.8f);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeJoin(Paint.Join.ROUND);
-            paint.setStyle(Paint.Style.STROKE);
+            Rect bounds = getBounds(); int save = canvas.save();
+            canvas.translate(bounds.left, bounds.top); canvas.scale(bounds.width() / 24f, bounds.height() / 24f);
+            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(1.7f);
+            paint.setStrokeCap(Paint.Cap.ROUND); paint.setStrokeJoin(Paint.Join.ROUND);
             Path path = new Path();
-            if ("play".equals(name)) {
-                path.moveTo(8, 4); path.lineTo(20, 12); path.lineTo(8, 20); path.close();
+            if ("back".equals(name)) {
+                path.moveTo(15, 4); path.lineTo(7, 12); path.lineTo(15, 20); canvas.drawPath(path, paint);
+            } else if ("play".equals(name)) {
+                path.moveTo(7, 3); path.lineTo(21, 12); path.lineTo(7, 21); path.close();
                 paint.setStyle(Paint.Style.FILL); canvas.drawPath(path, paint);
-            } else if ("pause".equals(name)) {
-                paint.setStyle(Paint.Style.FILL);
-                canvas.drawRoundRect(6, 4, 10, 20, 1, 1, paint);
-                canvas.drawRoundRect(14, 4, 18, 20, 1, 1, paint);
-            } else if ("back".equals(name)) {
-                path.moveTo(15, 5); path.lineTo(8, 12); path.lineTo(15, 19); canvas.drawPath(path, paint);
-            } else if ("replay".equals(name)) {
-                canvas.drawArc(4, 4, 20, 20, -65, 300, false, paint);
-                path.moveTo(4, 3); path.lineTo(4, 9); path.lineTo(10, 9); canvas.drawPath(path, paint);
-            } else if ("full".equals(name) || "restore".equals(name)) {
-                if ("full".equals(name)) {
-                    path.moveTo(4, 9); path.lineTo(4, 4); path.lineTo(9, 4);
-                    path.moveTo(15, 4); path.lineTo(20, 4); path.lineTo(20, 9);
-                    path.moveTo(20, 15); path.lineTo(20, 20); path.lineTo(15, 20);
-                    path.moveTo(9, 20); path.lineTo(4, 20); path.lineTo(4, 15);
-                } else {
-                    path.moveTo(4, 9); path.lineTo(9, 9); path.lineTo(9, 4);
-                    path.moveTo(15, 4); path.lineTo(15, 9); path.lineTo(20, 9);
-                    path.moveTo(20, 15); path.lineTo(15, 15); path.lineTo(15, 20);
-                    path.moveTo(9, 20); path.lineTo(9, 15); path.lineTo(4, 15);
-                }
+            } else if (name.startsWith("heart")) {
+                path.moveTo(12, 21); path.cubicTo(9, 18, 2, 13, 2, 7);
+                path.cubicTo(2, 1, 10, 0, 12, 6); path.cubicTo(14, 0, 22, 1, 22, 7);
+                path.cubicTo(22, 13, 15, 18, 12, 21); path.close();
+                if ("heart_fill".equals(name)) paint.setStyle(Paint.Style.FILL);
+                canvas.drawPath(path, paint);
+            } else if ("share".equals(name)) {
+                path.moveTo(14, 3); path.lineTo(22, 10); path.lineTo(14, 17); path.lineTo(14, 12);
+                path.cubicTo(7, 12, 4, 15, 2, 21); path.cubicTo(2, 10, 6, 7, 14, 7); path.close();
                 canvas.drawPath(path, paint);
             } else {
                 path.moveTo(3, 9); path.lineTo(7, 9); path.lineTo(12, 5); path.lineTo(12, 19);
@@ -860,7 +770,7 @@ public class PlayerActivity extends Activity implements TextureView.SurfaceTextu
                 if ("mute".equals(name)) {
                     canvas.drawLine(16, 9, 22, 15, paint); canvas.drawLine(16, 15, 22, 9, paint);
                 } else {
-                    canvas.drawArc(10, 5, 22, 19, -60, 120, false, paint);
+                    canvas.drawArc(10, 4, 23, 20, -60, 120, false, paint);
                     canvas.drawArc(12, 8, 18, 16, -60, 120, false, paint);
                 }
             }
