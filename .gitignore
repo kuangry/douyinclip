@@ -1,0 +1,40 @@
+# Python environments and generated files
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+*.spec
+
+# Release output is attached to GitHub Releases
+发布版/
+*.exe
+*.exe.bak
+*.zip
+*.zip.sha256
+SHA256.txt
+.release-stage-*/
+.release-backup-*/
+
+# Local settings and credentials
+.env
+.env.*
+cookies*.txt
+*cookies*.json
+settings.json
+*.pem
+*.key
+*.pfx
+
+# Local inspection output and downloaded media
+检查结果/
+*.mp4
+*.part
+*.log
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,4 @@
+-r requirements.txt
+pyinstaller==6.22.3
+# Used to create the icon and inspect the source GUI; excluded from the executable.
+Pillow==13.0.0

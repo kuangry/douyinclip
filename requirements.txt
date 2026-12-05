@@ -1,0 +1,2 @@
+# Optional fallback; the primary extractor uses only the Python standard library.
+yt-dlp==2026.11.23
