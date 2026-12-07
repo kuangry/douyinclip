@@ -80,9 +80,9 @@ public final class DownloadService extends Service {
             if (cancelled.get()) throw new java.io.IOException("任务已取消。");
             extractor.download(info, temporary);
             if (cancelled.get()) throw new java.io.IOException("任务已取消。");
-            update(true, "正在保存到手机…", title, "", temporary.length(), temporary.length());
+            update(true, "正在保存到应用内…", title, "", temporary.length(), temporary.length());
             LibraryStore.Item item = new LibraryStore(this).publish(temporary, info, cancelled::get);
-            update(false, "下载完成，已保存到 Download/DouyinClip。", title, item.uri, item.size, item.size);
+            update(false, "下载完成，仅保存在应用内，不出现在相册。", title, item.uri, item.size, item.size);
         } catch (Exception error) {
             String message = cancelled.get() ? "任务已取消，可以重新开始。" : friendly(error);
             update(false, message, title, "", 0, 0);

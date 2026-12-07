@@ -56,7 +56,9 @@ public final class MainActivity extends Activity {
     private int tab, themeIndex;
     private volatile int generation;
     private volatile boolean destroyed;
-    private boolean receiverRegistered, openingFeed;
+    private boolean receiverRegistered, openingFeed, exporting;
+    private final java.util.concurrent.atomic.AtomicBoolean exportCancelled = new java.util.concurrent.atomic.AtomicBoolean();
+    private AlertDialog exportDialog;
     private String shareText = "", query = "";
     private int bg, surface, text, muted, accent, accentText;
     private final Runnable filter = this::renderCards;
@@ -184,6 +186,13 @@ public final class MainActivity extends Activity {
 
     private void buildLibrary() {
         heading(tab == 1 ? "我的收藏" : "我的视频", tab == 1 ? "喜欢的片段，随时再看。" : "留住喜欢的每一刻。");
+        if (tab == 1) {
+            Button online = button("在线片单 · 应用内播放", true);
+            online.setTag("action_douyin_online");
+            online.setOnClickListener(view -> startActivity(new Intent(this, OnlineCollectionActivity.class).putExtra("theme", themeIndex)));
+            page.addView(online, lp(-1, dp(52))); gap(8);
+            page.addView(label("手动添加作品链接，直接在应用内播放。尚未同步抖音账号收藏；下方是本地收藏。", 12, muted, false)); gap(16);
+        }
         LinearLayout actions = new LinearLayout(this);
         Button add = button("＋ 导入视频", false); add.setTag("action_import"); add.setOnClickListener(view -> importChoice());
         Button download = button("下载视频", true); download.setOnClickListener(view -> switchTab(2));
@@ -296,14 +305,47 @@ public final class MainActivity extends Activity {
         });
     }
     private void itemMenu(LibraryStore.Item item) {
-        new AlertDialog.Builder(this).setTitle(item.title).setItems(new String[]{"在应用内播放", item.favorite ? "取消收藏" : "收藏视频", "分享视频", "移出视频库"}, (dialog, index) -> {
+        new AlertDialog.Builder(this).setTitle(item.title).setItems(new String[]{"在应用内播放", item.favorite ? "取消收藏" : "收藏视频", "分享视频", "导出到相册", "移出视频库"}, (dialog, index) -> {
             if (index == 0) openItem(item);
             else if (index == 1) mediaWork.execute(() -> { try { library.favorite(item.uri, !item.favorite); refreshLibrary(); } catch (Exception ignored) { } });
             else if (index == 2) {
-                Intent share = new Intent(Intent.ACTION_SEND).setType("video/*").putExtra(Intent.EXTRA_STREAM, Uri.parse(item.uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                Uri uri = Uri.parse(item.uri);
+                Intent share = new Intent(Intent.ACTION_SEND).setType("video/*").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                share.setClipData(ClipData.newRawUri("本地视频", uri));
                 try { startActivity(Intent.createChooser(share, "分享视频")); } catch (Exception error) { toast("暂时无法分享，请重新导入视频。"); }
-            } else new AlertDialog.Builder(this).setMessage("从本应用列表移除，手机上的视频文件会保留。").setNegativeButton("取消", null).setPositiveButton("移出", (d, w) -> mediaWork.execute(() -> { try { library.removeFromLibrary(item.uri); refreshLibrary(); } catch (Exception ignored) { } })).show();
+            } else if (index == 3) confirmExport(item);
+            else new AlertDialog.Builder(this).setMessage("从本应用列表移除，视频文件会保留。应用内下载的视频请先导出，避免移出后无法从列表找到。").setNegativeButton("取消", null).setPositiveButton("移出", (d, w) -> mediaWork.execute(() -> { try { library.removeFromLibrary(item.uri); refreshLibrary(); } catch (Exception ignored) { } })).show();
         }).show();
+    }
+
+    private void confirmExport(LibraryStore.Item item) {
+        if (exporting) { toast("正在导出，请稍候。"); return; }
+        new AlertDialog.Builder(this).setTitle("导出到相册")
+                .setMessage("将复制此视频到 Movies/DouyinClip，相册可以看到。应用内的视频会保留。")
+                .setNegativeButton("取消", null).setPositiveButton("导出", (dialog, which) -> exportItem(item)).show();
+    }
+
+    private void exportItem(LibraryStore.Item item) {
+        if (destroyed || exporting) return;
+        exporting = true; exportCancelled.set(false);
+        exportDialog = new AlertDialog.Builder(this).setTitle("正在导出到相册")
+                .setMessage(item.title).setCancelable(false)
+                .setNegativeButton("取消导出", (dialog, which) -> exportCancelled.set(true)).show();
+        mediaWork.execute(() -> {
+            String message;
+            try {
+                library.exportToGallery(item, exportCancelled::get);
+                message = "已导出到相册 · Movies/DouyinClip";
+            } catch (Exception error) {
+                message = exportCancelled.get() ? "导出已取消。" : "导出未完成，请检查视频是否可读取和手机剩余空间。";
+            }
+            final String result = message;
+            handler.post(() -> {
+                exporting = false;
+                if (exportDialog != null) { exportDialog.dismiss(); exportDialog = null; }
+                if (!destroyed) toast(result);
+            });
+        });
     }
 
     private void importChoice() {
@@ -350,7 +392,7 @@ public final class MainActivity extends Activity {
         });
         Button clear = button("清空", false); clear.setOnClickListener(view -> { shareInput.setText(""); shareText = ""; });
         tools.addView(paste, lp(dp(92), dp(45))); LinearLayout.LayoutParams clearParams = lp(dp(92), dp(45)); clearParams.setMarginStart(dp(10)); tools.addView(clear, clearParams); page.addView(tools); gap(20);
-        TextView location = label("保存位置\nDownload / DouyinClip", 13, muted, false); location.setPadding(dp(15), dp(14), dp(15), dp(14)); location.setBackground(shape(surface, theme.radius)); page.addView(location, lp(-1, -2)); gap(18);
+        TextView location = label("保存位置\n仅保存在应用内，不出现在相册\n长按视频可导出到相册。卸载应用或清除数据会删除应用内下载。", 13, muted, false); location.setPadding(dp(15), dp(14), dp(15), dp(14)); location.setBackground(shape(surface, theme.radius)); page.addView(location, lp(-1, -2)); gap(18);
         startButton = button("解析并下载", true); startButton.setTag("action_download"); startButton.setOnClickListener(view -> beginDownload()); page.addView(startButton, lp(-1, dp(52))); gap(10);
         cancelButton = button("取消任务", false); cancelButton.setTag("action_cancel"); cancelButton.setOnClickListener(view -> startService(new Intent(this, DownloadService.class).setAction(DownloadService.ACTION_CANCEL))); page.addView(cancelButton, lp(-1, dp(48))); gap(23);
         taskTitle = label("", 16, text, true); taskTitle.setMaxLines(2); page.addView(taskTitle);
@@ -382,11 +424,11 @@ public final class MainActivity extends Activity {
         heading("设置", "你的视频库，留在你的手机。");
         Button themeSetting = button("主题风格 · " + theme.name, false); themeSetting.setOnClickListener(view -> chooseTheme()); page.addView(themeSetting, lp(-1, dp(54))); gap(18);
         page.addView(label("本地保存", 17, text, true)); gap(8);
-        page.addView(label("下载的视频保存在 Download/DouyinClip。导入视频保留在原位置；收藏和主题设置只保存在本机。", 14, muted, false)); gap(24);
+        page.addView(label("新下载仅保存在应用内，不出现在相册。长按视频选择“导出到相册”可另存到 Movies/DouyinClip。卸载应用或清除应用数据会删除应用内下载，请先导出重要视频。已有下载和导入视频保留在原位置；更新不会自动移动或删除。", 14, muted, false)); gap(24);
         page.addView(label("分享链接导入", 17, text, true)); gap(8);
         page.addView(label("可在抖音中复制链接后粘贴，或通过系统分享菜单将文字发送到 DouyinClip。只在你点击“解析并下载”后开始请求。", 14, muted, false)); gap(24);
         page.addView(label("关于 DouyinClip", 17, text, true)); gap(8);
-        page.addView(label("安卓预览版 0.3.2 · Android 10+\n本地解析与保存，使用安卓自带播放器。视频兼容性以系统解码支持为准。", 14, muted, false)); gap(20);
+        page.addView(label("安卓预览版 0.5.0-preview4 · Android 10+\n原生在线片单需手动添加链接，不同步账号收藏；公开单个 MP4 可在应用内在线播放。\n本地解析与保存，使用安卓自带播放器。视频兼容性以系统解码支持为准。", 14, muted, false)); gap(20);
         Button source = button("查看开源手机分支", false); source.setOnClickListener(view -> {
             try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/kuangry/douyinclip/tree/mobile"))); }
             catch (android.content.ActivityNotFoundException missing) { toast("请在浏览器打开 github.com/kuangry/douyinclip/tree/mobile"); }
@@ -434,5 +476,9 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < 4; i++) state.putInt("scroll_" + i, pagePositions.get(i));
         super.onSaveInstanceState(state);
     }
-    @Override protected void onDestroy() { destroyed = true; handler.removeCallbacksAndMessages(null); mediaWork.shutdownNow(); super.onDestroy(); }
+    @Override protected void onDestroy() {
+        destroyed = true; exportCancelled.set(true);
+        if (exportDialog != null) { exportDialog.dismiss(); exportDialog = null; }
+        handler.removeCallbacksAndMessages(null); mediaWork.shutdownNow(); super.onDestroy();
+    }
 }

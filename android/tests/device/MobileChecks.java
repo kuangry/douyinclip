@@ -81,7 +81,8 @@ public final class MobileChecks extends Instrumentation {
             getTargetContext().getSharedPreferences("douyinclip-library", 0).edit().clear().commit();
             DouyinExtractor.VideoInfo info = new DouyinExtractor.VideoInfo("7715137957770968511", "手机端实测视频", "本地测试", 19967, 576, 1024, Arrays.asList("https://example.com/unused"));
             LibraryStore.Item saved = library.publish(media, info, () -> false);
-            require("content".equals(Uri.parse(saved.uri).getScheme()), "MediaStore saved in Downloads with a content URI");
+            // Downloads stay app-private; only an explicit export may add a public MediaStore row.
+            require("content".equals(Uri.parse(saved.uri).getScheme()) && "com.douyinclip.mobile.privatevideos".equals(Uri.parse(saved.uri).getAuthority()), "Download saved privately through the read-only content provider");
             require(Arrays.equals(digest(new java.io.FileInputStream(media)), digest(getTargetContext().getContentResolver().openInputStream(Uri.parse(saved.uri)))), "Saved bytes match original MP4");
             require(library.all().size() == 1, "Saved video recorded once");
             library.favorite(saved.uri, true);

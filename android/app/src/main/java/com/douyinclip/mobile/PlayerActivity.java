@@ -70,7 +70,7 @@ public class PlayerActivity extends Activity {
     private FeedPager pager;
     private FrameLayout topShade, bottomShade;
     private LinearLayout header, bottom, metadata, actions;
-    private TextView positionView, titleView, authorView, hint, error, pause, favorite;
+    private TextView positionView, titleView, hint, error, pause, favorite;
     private TextView heartFlash;
     private SeekBar timeline;
     private Page currentPage;
@@ -169,7 +169,7 @@ public class PlayerActivity extends Activity {
         bottomShade = new FrameLayout(this);
         bottomShade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0x00000000, 0xd9000000}));
-        root.addView(bottomShade, new FrameLayout.LayoutParams(-1, dp(290), Gravity.BOTTOM));
+        root.addView(bottomShade, new FrameLayout.LayoutParams(-1, dp(230), Gravity.BOTTOM));
         header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         TextView back = action("返回", "back", "feed_back", v -> finish());
@@ -194,22 +194,20 @@ public class PlayerActivity extends Activity {
         row.setGravity(Gravity.BOTTOM);
         metadata = new LinearLayout(this);
         metadata.setOrientation(LinearLayout.VERTICAL);
-        metadata.setPadding(dp(18), 0, dp(8), dp(2));
-        authorView = text("", 16, WHITE);
-        authorView.setTag("feed_author");
-        authorView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        authorView.setMaxLines(1);
-        authorView.setEllipsize(TextUtils.TruncateAt.END);
-        metadata.addView(authorView, new LinearLayout.LayoutParams(-1, dp(32)));
+        metadata.setTag("feed_metadata");
+        metadata.setPadding(dp(10), 0, dp(8), dp(2));
         titleView = text("", 14, WHITE);
         titleView.setTag("feed_title");
         titleView.setMaxLines(2);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
-        titleView.setLineSpacing(dp(3), 1);
+        titleView.setLineSpacing(dp(2), 1);
         titleView.setOnClickListener(v -> titleView.setMaxLines(titleView.getMaxLines() == 2 ? 7 : 2));
         metadata.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
-        hint = text("", 11, SOFT);
-        hint.setPadding(0, dp(10), 0, dp(4));
+        hint = text("", 10, SOFT);
+        hint.setTag("feed_hint");
+        hint.setMaxLines(1);
+        hint.setEllipsize(TextUtils.TruncateAt.END);
+        hint.setPadding(0, dp(4), 0, 0);
         metadata.addView(hint, new LinearLayout.LayoutParams(-1, -2));
         row.addView(metadata, new LinearLayout.LayoutParams(0, -2, 1));
         actions = new LinearLayout(this);
@@ -298,7 +296,7 @@ public class PlayerActivity extends Activity {
             FrameLayout.LayoutParams bp = (FrameLayout.LayoutParams) bottom.getLayoutParams();
             bp.setMargins(left, 0, right, lower); bottom.setLayoutParams(bp);
             topShade.getLayoutParams().height = dp(142) + top; topShade.requestLayout();
-            bottomShade.getLayoutParams().height = dp(290) + lower; bottomShade.requestLayout();
+            bottomShade.getLayoutParams().height = dp(230) + lower; bottomShade.requestLayout();
             return insets;
         });
         setContentView(root);
@@ -342,7 +340,6 @@ public class PlayerActivity extends Activity {
         positionView.setText((currentIndex + 1) + " / " + items.size());
         titleView.setText(TextUtils.isEmpty(item.title) ? "本地视频" : item.title);
         titleView.setMaxLines(2);
-        authorView.setText(TextUtils.isEmpty(item.author) ? "本地视频" : "@" + item.author);
         error.setVisibility(View.GONE);
         timeline.setProgress(0);
         timeline.setEnabled(false);

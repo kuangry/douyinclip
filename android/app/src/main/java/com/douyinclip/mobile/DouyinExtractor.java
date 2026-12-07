@@ -76,23 +76,28 @@ public final class DouyinExtractor {
     private final Object activeLock = new Object();
     private volatile boolean cancelled;
     private HttpURLConnection activeConnection;
-    private Closeable activeStream;
 
     public DouyinExtractor(Events events) { this.events = events; }
 
+    /** Shared anonymous request headers for extraction and in-memory streaming. */
+    public static java.util.Map<String, String> mediaRequestHeaders() {
+        java.util.Map<String, String> headers = new java.util.LinkedHashMap<String, String>();
+        headers.put("User-Agent", UA);
+        headers.put("Referer", "https://www.iesdouyin.com/");
+        headers.put("Accept-Encoding", "identity");
+        headers.put("Cookie", "");
+        return java.util.Collections.unmodifiableMap(headers);
+    }
+
     public void cancel() {
-        cancelled = true;
         HttpURLConnection connection;
-        Closeable stream;
         synchronized (activeLock) {
+            cancelled = true;
             connection = activeConnection;
-            stream = activeStream;
             activeConnection = null;
-            activeStream = null;
         }
-        // Disconnect first so a blocked network read is interrupted before close.
+        // Cancel transport only; the operation thread owns and closes its stream.
         if (connection != null) connection.disconnect();
-        closeQuietly(stream);
     }
 
     private void check() throws IOException {
@@ -505,7 +510,7 @@ public final class DouyinExtractor {
         return false;
     }
 
-    private void requirePublic(String url) throws IOException {
+    void requirePublic(String url) throws IOException {
         check();
         String host;
         try { host = new URI(url).getHost(); }
@@ -547,8 +552,12 @@ public final class DouyinExtractor {
             connection.setRequestProperty("Referer", "https://www.iesdouyin.com/");
             connection.setRequestProperty("Accept-Encoding", "identity");
             connection.setRequestProperty("Cookie", "");
-            synchronized (activeLock) { activeConnection = connection; }
+            InputStream stream = null;
             try {
+                synchronized (activeLock) {
+                    check();
+                    activeConnection = connection;
+                }
                 check();
                 int code = connection.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
@@ -560,12 +569,12 @@ public final class DouyinExtractor {
                     continue;
                 }
                 if (code != 200) throw new IOException(media ? "视频服务器没有返回完整文件。" : "抖音页面暂时无法访问，请稍后重试。");
-                InputStream stream = connection.getInputStream();
-                synchronized (activeLock) { activeStream = stream; }
+                stream = connection.getInputStream();
                 check();
                 return new Response(connection, current, stream);
             } catch (IOException | RuntimeException e) {
                 connection.disconnect();
+                closeQuietly(stream);
                 clearActive(connection);
                 check();
                 throw e;
@@ -576,7 +585,7 @@ public final class DouyinExtractor {
 
     private void clearActive(HttpURLConnection connection) {
         synchronized (activeLock) {
-            if (activeConnection == connection) { activeConnection = null; activeStream = null; }
+            if (activeConnection == connection) activeConnection = null;
         }
     }
     private static void closeQuietly(Closeable stream) {

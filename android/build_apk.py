@@ -33,7 +33,7 @@ def main():
     parser.add_argument('--build-tools', type=Path)
     parser.add_argument('--keystore', type=Path, required=True)
     parser.add_argument('--key-alias', default='douyinclip-mobile')
-    parser.add_argument('--out', type=Path, default=ROOT / 'dist' / 'DouyinClip-Android-v0.3.2.apk')
+    parser.add_argument('--out', type=Path, default=ROOT / 'dist' / 'DouyinClip-Android-v0.5.0-preview4.apk')
     args = parser.parse_args()
     if not args.java_home or not args.java_home.is_dir():
         parser.error('Set JAVA_HOME or --java-home to a JDK 17+ directory')
@@ -96,7 +96,7 @@ def main():
     digest = hashlib.sha256(args.out.read_bytes()).hexdigest()
     args.out.with_suffix('.apk.sha256').write_text(f'{digest}  {args.out.name}\n', encoding='ascii')
     record = {'apk': str(args.out), 'bytes': args.out.stat().st_size, 'sha256': digest,
-              'package': 'com.douyinclip.mobile', 'version': '0.3.2', 'min_sdk': 29, 'target_sdk': 35,
+              'package': 'com.douyinclip.mobile', 'version': '0.5.0-preview4', 'min_sdk': 29, 'target_sdk': 35,
               'native_libraries': [], 'signatures_verified': True, 'alignment_verified': True}
     args.out.with_suffix('.build.json').write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding='utf-8')
     shutil.copytree(build, recorded_build, dirs_exist_ok=True)

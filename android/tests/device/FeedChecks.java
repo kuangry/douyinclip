@@ -32,10 +32,21 @@ public final class FeedChecks extends Instrumentation {
     private PlayerActivity player;
     private MainActivity main;
     private LibraryStore store;
+    private final List<LibraryStore.Item> testFixtures = new ArrayList<>();
     private int checks;
     private final StringBuilder details = new StringBuilder();
     @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
-    private void ui(Runnable task) { runOnMainSync(task); waitForIdleSync(); }
+    private void ui(Runnable task) {
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        runOnMainSync(() -> {
+            try { task.run(); } catch (Throwable error) { failure.set(error); }
+        });
+        waitForIdleSync();
+        Throwable error = failure.get();
+        if (error instanceof Error) throw (Error)error;
+        if (error instanceof RuntimeException) throw (RuntimeException)error;
+        if (error != null) throw new RuntimeException(error);
+    }
     private Object field(Object owner, String name) {
         try { Field value = owner.getClass().getDeclaredField(name); value.setAccessible(true); return value.get(owner); }
         catch (Exception error) { throw new RuntimeException(error); }
@@ -55,6 +66,14 @@ public final class FeedChecks extends Instrumentation {
         throw new AssertionError("Timed out: " + message + "; current=" + (player == null ? "none" : player.getCurrentIndex()));
     }
     private View find(String tag) { return player.getWindow().getDecorView().findViewWithTag(tag); }
+    private boolean containsText(View view, String expected) {
+        if (view instanceof TextView && expected.contentEquals(((TextView)view).getText())) return true;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup)view;
+            for (int i = 0; i < group.getChildCount(); i++) if (containsText(group.getChildAt(i), expected)) return true;
+        }
+        return false;
+    }
     private MediaPlayer media() { return (MediaPlayer)field(player, "player"); }
     private boolean ready() { return Boolean.TRUE.equals(field(player, "prepared")); }
     private void tapTag(String tag) { ui(() -> { View view = find(tag); if (view == null) throw new AssertionError(tag); view.performClick(); }); }
@@ -87,18 +106,71 @@ public final class FeedChecks extends Instrumentation {
         PlayerActivity closing = player; ui(() -> closing.finish());
         waitFor(() -> field(closing, "player") == null && closing.isDestroyed(), "Feed closes and releases its only media player");
     }
+    private void cleanupStaleFixtures() {
+        try {
+            String cache = getTargetContext().getCacheDir().getCanonicalPath() + File.separator;
+            for (LibraryStore.Item item : store.all()) {
+                if (!item.title.startsWith("竖滑测试 ") || !"file".equals(Uri.parse(item.uri).getScheme())) continue;
+                File fixture = new File(Uri.parse(item.uri).getPath()).getCanonicalFile();
+                if (fixture.getPath().startsWith(cache) && fixture.getName().startsWith("feed-fixture-")) {
+                    store.removeFromLibrary(item.uri);
+                    fixture.delete();
+                }
+            }
+        } catch (Exception ignored) { }
+    }
+    private void cleanupTestFixtures() {
+        try {
+            ui(() -> {
+                if (player != null && !player.isFinishing()) player.finish();
+                if (main != null && !main.isFinishing()) main.finish();
+            });
+            if (player != null) {
+                java.util.concurrent.ExecutorService writes = (java.util.concurrent.ExecutorService)field(player, "writes");
+                if (!writes.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS))
+                    throw new IllegalStateException("Player preference writes did not stop before fixture cleanup");
+            }
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException(error);
+        }
+        if (store != null) for (LibraryStore.Item fixture : new ArrayList<>(testFixtures)) {
+            try {
+                File file = new File(Uri.parse(fixture.uri).getPath()).getCanonicalFile();
+                String cache = getTargetContext().getCacheDir().getCanonicalPath() + File.separator;
+                if (!file.getPath().startsWith(cache) || !file.getName().startsWith("feed-fixture-"))
+                    throw new IllegalStateException("Refusing to delete a non-fixture file");
+                store.removeFromLibrary(fixture.uri);
+                if (file.exists() && !file.delete()) throw new IllegalStateException("Cannot remove fixture file");
+            } catch (Exception error) { throw new RuntimeException(error); }
+        }
+        testFixtures.clear();
+    }
+    private boolean sameLibrary(List<LibraryStore.Item> before, List<LibraryStore.Item> after) {
+        if (before.size() != after.size()) return false;
+        for (int i = 0; i < before.size(); i++) {
+            LibraryStore.Item a = before.get(i), b = after.get(i);
+            if (!a.uri.equals(b.uri) || !a.title.equals(b.title) || !a.author.equals(b.author)
+                    || a.durationMs != b.durationMs || a.size != b.size || a.added != b.added
+                    || a.favorite != b.favorite) return false;
+        }
+        return true;
+    }
     @Override public void onStart() {
         Bundle answer = new Bundle();
         try {
             store = new LibraryStore(getTargetContext());
+            cleanupStaleFixtures();
             List<LibraryStore.Item> savedLibrary = store.all();
             List<LibraryStore.Item> list = new ArrayList<>();
             for (int i = 0; i < 3; i++) {
-                File video = new File(getTargetContext().getCacheDir(), "feed-fixture-" + i + ".mp4");
+                File video = new File(getTargetContext().getCacheDir(), "feed-fixture-" + SystemClock.elapsedRealtime() + "-" + i + ".mp4");
                 try (InputStream input = getContext().getAssets().open("sample.mp4"); FileOutputStream output = new FileOutputStream(video)) {
                     byte[] data = new byte[65536]; int count; while ((count = input.read(data)) != -1) output.write(data, 0, count);
                 }
-                LibraryStore.Item item = new LibraryStore.Item(Uri.fromFile(video).toString(), "竖滑测试 " + (i + 1), "本地实测", 19967, video.length(), 10000 - i, false);
+                String title = i == 1 ? "竖滑测试 2 · 这是一个用于验证本地视频播放页紧凑底部文案的超长标题，用来检查点击标题后可以展开完整内容并再次收起。" : "竖滑测试 " + (i + 1);
+                LibraryStore.Item item = new LibraryStore.Item(Uri.fromFile(video).toString(), title, "本地实测", 19967, video.length(), 10000 - i, false);
+                testFixtures.add(item);
                 store.record(item); store.favorite(item.uri, false); list.add(item);
             }
             Intent queue = PlaybackQueue.intent(getTargetContext(), list, list.get(1).uri, "当前筛选");
@@ -113,7 +185,29 @@ public final class FeedChecks extends Instrumentation {
             waitFor(() -> ready() && media().isPlaying(), "Tapped middle video starts native playback");
             check(player.getCurrentIndex() == 1 && player.getCurrentUri().equals(list.get(1).uri), "Feed starts at the selected middle cover");
             ui(() -> check(media().isLooping(), "Current video loops instead of displaying an ended panel"));
-            ui(() -> check(find("feed_position") != null && find("feed_progress") != null && find("feed_favorite") != null, "Feed has compact position progress and side actions"));
+            ui(() -> {
+                View decor = player.getWindow().getDecorView();
+                check(find("feed_author") == null && !containsText(decor, "本地实测"), "Playback overlay does not render the item author");
+                TextView title = (TextView)find("feed_title");
+                check(title != null && title.getText().toString().startsWith("竖滑测试 2 · 这是一个用于验证本地视频播放页") && title.getMaxLines() == 2, "Long playback title starts compact and can expand on demand");
+                check(title.getLayout() != null && title.getLayout().getLineCount() == 2, "Long title occupies no more than two rendered lines when collapsed");
+                View compactMetadata = find("feed_metadata");
+                check(compactMetadata != null && compactMetadata.getHeight() <= Math.round(72 * getTargetContext().getResources().getDisplayMetrics().density), "Collapsed title and hint fit in a compact measured footer");
+                title.performClick();
+                check(title.getMaxLines() == 7, "Long playback title expands when tapped");
+                title.performClick();
+                check(title.getMaxLines() == 2, "Expanded playback title collapses when tapped again");
+                check(find("feed_hint") != null && ((TextView)find("feed_hint")).getMaxLines() == 1, "Playback hint stays on one compact line");
+                check(find("feed_position") != null && find("feed_progress") != null && find("feed_favorite") != null, "Feed has compact position progress and side actions");
+                float density = getTargetContext().getResources().getDisplayMetrics().density;
+                check(find("feed_favorite").getWidth() >= Math.round(64 * density) && find("feed_favorite").getHeight() >= Math.round(72 * density)
+                        && find("feed_share").getWidth() >= Math.round(64 * density) && find("feed_share").getHeight() >= Math.round(72 * density), "Favorite and share keep at least 64x72dp touch targets");
+                check(find("feed_progress").getHeight() >= Math.round(48 * density), "Progress retains at least a 48dp touch target");
+            });
+            boolean authorPreserved = false;
+            for (LibraryStore.Item item : store.all())
+                if (item.uri.equals(list.get(1).uri) && "本地实测".equals(item.author)) authorPreserved = true;
+            check(authorPreserved, "Library metadata retains the item author for search and identification");
             ui(() -> check(player.getWindow().getDecorView().findViewWithTag("fullscreen") == null, "No legacy fullscreen toolbar is required to watch"));
             tap(point(.33f, .40f));
             waitFor(() -> ready() && !media().isPlaying(), "Single tap on the real surface pauses playback");
@@ -194,10 +288,11 @@ public final class FeedChecks extends Instrumentation {
             waitFor(() -> ready() && player.getCurrentUri().equals(list.get(1).uri), "Search-filtered entry starts at exactly the tapped video");
             check(((List<?>)field(player, "items")).size() == 3 && player.getCurrentIndex() == 1, "Feed queue keeps the search order and selected middle index");
             closePlayer();
-            for (LibraryStore.Item fixture : list) store.removeFromLibrary(fixture.uri);
-            check(store.all().size() == savedLibrary.size(), "Feed checks preserve pre-existing library records");
+            cleanupTestFixtures();
+            check(sameLibrary(savedLibrary, store.all()), "Feed checks preserve all pre-existing library metadata");
             answer.putString("result", "PASS"); answer.putInt("checks", checks); answer.putString("details", details.toString()); finish(Activity.RESULT_OK, answer);
         } catch (Throwable error) {
+            try { cleanupTestFixtures(); } catch (Throwable cleanupError) { error.addSuppressed(cleanupError); }
             answer.putString("result", "FAIL"); answer.putString("details", details.toString()); answer.putString("error", error.toString());
             java.io.StringWriter stack = new java.io.StringWriter(); error.printStackTrace(new java.io.PrintWriter(stack)); answer.putString("stack", stack.toString()); finish(Activity.RESULT_CANCELED, answer);
         }
